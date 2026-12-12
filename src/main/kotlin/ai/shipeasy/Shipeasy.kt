@@ -100,6 +100,9 @@ fun configure(
     // (the `?se_gate_x=true` URL overrides) on server reads. Ignored — with one
     // warning — when the process looks like production.
     devOverrides: Boolean = false,
+    // How long server-side i18n ([t], [i18nInlineData], [i18nHeadTags]) reuses a
+    // fetched strings blob before re-fetching it. 0 disables the cache.
+    i18nCacheTtlSeconds: Long = 60,
 ): Engine {
     synchronized(configureLock) {
         globalEngine?.let { return it }
@@ -121,6 +124,7 @@ fun configure(
             projectId = projectId,
             cdnBaseUrl = cdnBaseUrl,
             devOverrides = devOverrides,
+            i18nCacheTtlSeconds = i18nCacheTtlSeconds,
         )
         globalEngine = engine
         // Fetch lifecycle owned by configure (the docs never tell a user to call
@@ -421,8 +425,54 @@ fun bootstrapScriptTag(
  * `i18nScriptTag()`.
  */
 @JvmOverloads
-fun i18nScriptTag(clientKey: String? = null, profile: String? = null, baseUrl: String? = null): String =
-    requireEngine("i18nScriptTag").i18nScriptTag(clientKey, profile, baseUrl)
+fun i18nScriptTag(
+    clientKey: String? = null,
+    profile: String? = null,
+    baseUrl: String? = null,
+    hideUntilReady: Boolean = false,
+): String = requireEngine("i18nScriptTag").i18nScriptTag(clientKey, profile, baseUrl, hideUntilReady)
+
+/**
+ * Translate [key] on the server for [profile] (default: the `profile` passed to
+ * [configure]). A numeric `count` in [vars] picks the plural form (`key.one`,
+ * `key.few`, … per the locale's CLDR rule, then `key.other`, then `key`);
+ * `{{var}}` placeholders are filled and ICU `{count, plural, …}` blocks
+ * expanded. Returns the key itself when the strings can't be fetched (test /
+ * offline mode, network off) or the key isn't published. Never throws.
+ */
+@JvmOverloads
+fun t(key: String, vars: Map<String, Any?> = emptyMap(), profile: String? = null): String =
+    requireEngine("t").t(key, vars, profile)
+
+/**
+ * BCP 47 locale of [profile]: the published blob's `locale`, else the profile's
+ * language (`ru` for `ru:prod`), else `en`.
+ */
+@JvmOverloads
+fun i18nLocale(profile: String? = null): String = requireEngine("i18nLocale").i18nLocale(profile)
+
+/**
+ * Date / time / number / currency / list / relative-time formatters in
+ * [i18nLocale] of [profile]. Never throw.
+ */
+@JvmOverloads
+fun i18nFormat(profile: String? = null): I18nFormat = requireEngine("i18nFormat").i18nFormat(profile)
+
+/**
+ * `<script id="i18n-data" type="application/json">` inlining [profile]'s strings
+ * so the browser renders translated copy on first paint. Empty when the strings
+ * can't be fetched.
+ */
+@JvmOverloads
+fun i18nInlineData(profile: String? = null): String = requireEngine("i18nInlineData").i18nInlineData(profile)
+
+/**
+ * [i18nInlineData] + [i18nScriptTag] for the document `<head>`, both carrying the
+ * SAME [profile] (so the loader never swaps the inlined language for the default).
+ */
+@JvmOverloads
+fun i18nHeadTags(profile: String? = null, hideUntilReady: Boolean = false): String =
+    requireEngine("i18nHeadTags").i18nHeadTags(profile, hideUntilReady)
 
 /**
  * Devtools overlay `<script>` tag (hosted `se-devtools.js`; opens with

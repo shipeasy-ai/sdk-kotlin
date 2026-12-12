@@ -111,6 +111,9 @@ class Engine(
     // Active only when this is true AND the process is non-production (see
     // [devOverridesActive]); never in production. Default off.
     devOverrides: Boolean = false,
+    // How long a fetched i18n strings blob is reused by [t] / [i18nInlineData]
+    // before it is re-fetched. 0 disables the cache (every call fetches).
+    i18nCacheTtlSeconds: Long = 60,
 ) : AutoCloseable {
     // Missing-setting warnings already logged, keyed "helper.setting": a tag
     // helper runs on every render and one misconfiguration must not log a line
@@ -171,6 +174,16 @@ class Engine(
         telemetryUrl ?: "https://t.shipeasy.ai", apiKey, "server", env, !trackingEnabled, http,
     )
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    // Server-side i18n strings ([t], [i18nInlineData]). Gated on the same master
+    // network switch as every other request, and keyed by the PUBLIC client key.
+    internal val i18nLabels = I18nLabels(
+        enabled = !offline,
+        clientKey = clientKey ?: "",
+        cdnBase = { cdnBaseFor(null) },
+        ttlMillis = i18nCacheTtlSeconds.coerceAtLeast(0) * 1000,
+        http = http,
+    )
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     // Local overrides (Statsig-style). Thread-safe to match the volatile-blob
@@ -631,13 +644,93 @@ class Engine(
      * profile, [baseUrl] to the configured CDN base.
      */
     @JvmOverloads
-    fun i18nScriptTag(clientKey: String? = null, profile: String? = null, baseUrl: String? = null): String {
+    fun i18nScriptTag(
+        clientKey: String? = null,
+        profile: String? = null,
+        baseUrl: String? = null,
+        hideUntilReady: Boolean = false,
+    ): String {
         val base = cdnBaseFor(baseUrl)
         val key = clientKeyFor(clientKey)
         warnMissingTagSetting("i18nScriptTag", "clientKey", key)
+        val hide = if (hideUntilReady) " ${attr("data-hide-until-ready", "true")}" else ""
         return "<script src=\"${escapeAttr("$base/sdk/i18n/loader.js")}\" " +
-            "${attr("data-key", key)} ${attr("data-profile", profileFor(profile))}></script>"
+            "${attr("data-key", key)} ${attr("data-profile", profileFor(profile))}$hide></script>"
     }
+
+    // ---- server-side i18n (shipeasy ops #743 / #744 / #740 parity) ----
+
+    /**
+     * Translate [key] for [profile] (default: the configured profile) on the
+     * server, so SSR HTML carries the real copy before the loader runs.
+     *
+     * - A numeric `count` variable picks a plural form: `key.<category>` for the
+     *   locale's CLDR category, then `key.other`, then `key`.
+     * - `{{var}}` placeholders are interpolated, then ICU
+     *   `{count, plural, =0 {…} one {# …} other {# …}}` blocks expanded.
+     * - Missing blob (test/offline mode, network off, fetch failed) or missing
+     *   key → the key itself. Never throws.
+     */
+    @JvmOverloads
+    fun t(key: String, vars: Map<String, Any?> = emptyMap(), profile: String? = null): String =
+        runCatching {
+            val p = profileFor(profile)
+            val blob = i18nLabels.fetch(p) ?: return key
+            val locale = localeOf(blob, p)
+            val found = I18nPlurals.candidateKeys(key, vars, locale).firstOrNull { blob.strings.containsKey(it) }
+            var value = if (found != null) blob.strings.getValue(found) else key
+            for ((k, v) in vars) value = value.replace("{{$k}}", v?.toString() ?: "")
+            I18nPlurals.format(value, vars, locale)
+        }.getOrElse {
+            Log.warn("t('$key') failed, returning the key: ${it.message}")
+            key
+        }
+
+    /**
+     * BCP 47 locale for [profile]: the published blob's `locale`, else the
+     * profile's language (`ru` for `ru:prod`), else `en`.
+     */
+    @JvmOverloads
+    fun i18nLocale(profile: String? = null): String {
+        val p = profileFor(profile)
+        val blob = runCatching { i18nLabels.fetch(p) }.getOrNull()
+        return localeOf(blob, p)
+    }
+
+    /**
+     * Date / time / number / currency / list / relative-time formatters bound to
+     * [i18nLocale] of [profile]; the locale is re-read on every call.
+     */
+    @JvmOverloads
+    fun i18nFormat(profile: String? = null): I18nFormat = I18nFormat { i18nLocale(profile) }
+
+    /**
+     * The `<script id="i18n-data" type="application/json">` tag inlining
+     * [profile]'s strings blob, so the browser renders translated copy on first
+     * paint with no fetch. Empty string when the blob can't be fetched.
+     */
+    @JvmOverloads
+    fun i18nInlineData(profile: String? = null): String {
+        val blob = runCatching { i18nLabels.fetch(profileFor(profile)) }.getOrNull() ?: return ""
+        val body = runCatching { json.encodeToString(JsonObject.serializer(), blob.raw) }.getOrNull() ?: return ""
+        return "<script id=\"i18n-data\" type=\"application/json\">${escapeScriptJson(body)}</script>"
+    }
+
+    /**
+     * [i18nInlineData] + [i18nScriptTag] for the document `<head>`, both for the
+     * SAME [profile]. The loader re-fetches whatever its `data-profile` names, so
+     * a loader left on the configured profile would replace the inlined per-user
+     * language with the default one (the sdk-ruby #740 bug).
+     */
+    @JvmOverloads
+    fun i18nHeadTags(profile: String? = null, hideUntilReady: Boolean = false): String {
+        val inline = i18nInlineData(profile)
+        val loader = i18nScriptTag(profile = profile, hideUntilReady = hideUntilReady)
+        return if (inline.isEmpty()) loader else "$inline\n$loader"
+    }
+
+    private fun localeOf(blob: LabelBlob?, profile: String): String =
+        blob?.locale ?: localeFromProfile(profile) ?: "en"
 
     /**
      * Return the devtools overlay `<script>` tag. `se-devtools.js` is a hosted,
@@ -699,6 +792,24 @@ class Engine(
         runCatching { json.encodeToString(JsonElement.serializer(), toJsonElement(v)) }.getOrDefault("{}")
 
     private fun attr(name: String, value: String): String = "$name=\"${escapeAttr(value)}\""
+
+    // JSON inside a <script> element: escape the characters that could close the
+    // element or open a comment (`</script>`, `<!--`) plus U+2028/2029, which
+    // some JS parsers treat as line terminators. All are valid \u escapes in JSON.
+    private fun escapeScriptJson(s: String): String {
+        val out = StringBuilder(s.length + 16)
+        for (c in s) {
+            when (c) {
+                '<' -> out.append("\\u003c")
+                '>' -> out.append("\\u003e")
+                '&' -> out.append("\\u0026")
+                '\u2028' -> out.append("\\u2028")
+                '\u2029' -> out.append("\\u2029")
+                else -> out.append(c)
+            }
+        }
+        return out.toString()
+    }
 
     private fun escapeAttr(v: String): String =
         v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -942,6 +1053,16 @@ class Engine(
          * `/sdk/i18n/loader.js`) — distinct from the edge API the blobs come from.
          */
         private const val DEFAULT_CDN_BASE = "https://cdn.shipeasy.ai"
+
+        // Profiles are named `<locale>:<env>` (`ru:prod`, `pt-BR:staging`). Same
+        // rule as sdk-ts `localeFromProfile` and the CDN loader: a head that isn't
+        // a BCP 47-shaped tag (a custom `marketing` profile) names no locale.
+        private val LOCALE_TAG = Regex("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+
+        internal fun localeFromProfile(profile: String?): String? {
+            val head = (profile ?: "").split(":").first()
+            return if (LOCALE_TAG.matches(head)) head else null
+        }
 
         /**
          * Build a no-network engine for tests. Telemetry is disabled, `init()`/

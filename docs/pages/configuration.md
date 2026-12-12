@@ -40,14 +40,15 @@ exactly once.
 | `clientKey`         | `null`                        | **Public** client key (`sdk_client_…`) — the default the SSR i18n / devtools tags carry. Never the server key. |
 | `profile`           | `null` (⇒ `"en:prod"`)        | Default i18n profile the SSR tags carry. |
 | `projectId`         | `null`                        | Project id (`proj_…`) read by `devtoolsScriptTag`. |
-| `cdnBaseUrl`        | `https://cdn.shipeasy.ai`     | CDN origin the SSR tags are built against. |
+| `cdnBaseUrl`        | `https://cdn.shipeasy.ai`     | CDN origin the SSR tags and the server-side i18n strings fetch use. |
+| `i18nCacheTtlSeconds` | `60`                        | How long server-side `t()` / `i18nHeadTags()` reuse a fetched strings blob. `0` disables the cache. |
 
 The full options table with types lives on the [Installation](installation.md)
 page — that page is the canonical home for `configure()`.
 
 > **Use the SERVER key.** It authenticates flag, experiment and SSR evaluation
 > and must never reach the browser. The public *client* key is only used by the
-> i18n loader / bootstrap script tags (see [Advanced](advanced.md) / [i18n](i18n.md)).
+> i18n loader / bootstrap script tags and the server-side i18n strings fetch (see [Advanced](advanced.md) / [i18n](i18n.md)).
 
 ## The `attributes` transform
 

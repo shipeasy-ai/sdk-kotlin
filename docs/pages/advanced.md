@@ -160,7 +160,8 @@ the normal one — pass an argument only to override that one tag:
 
 | Function | Signature | Defaults from `configure` |
 | --- | --- | --- |
-| `i18nScriptTag` | `(clientKey?, profile?, baseUrl?)` | `clientKey`, `profile`, `cdnBaseUrl` |
+| `i18nScriptTag` | `(clientKey?, profile?, baseUrl?, hideUntilReady = false)` | `clientKey`, `profile`, `cdnBaseUrl` |
+| `i18nHeadTags` | `(profile?, hideUntilReady = false)` | `profile` (inline strings + loader, same profile) |
 | `bootstrapScriptTag` | `(user = emptyMap(), anonId?, i18nProfile?, baseUrl?)` | anonymous request, `profile`, `cdnBaseUrl` |
 | `devtoolsScriptTag` | `(projectId?, clientKey?, baseUrl?, defer = true)` | `projectId`, `clientKey`, `cdnBaseUrl` |
 

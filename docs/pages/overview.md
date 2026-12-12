@@ -36,7 +36,8 @@ its own.
 A handful of top-level package functions cover everything else without naming a
 heavyweight object: `overrideFlag` / `overrideConfig` / `overrideExperiment` /
 `clearOverrides`, `onChange`, `bootstrapScriptTag` / `i18nScriptTag` /
-`devtoolsScriptTag`, `withRequestOverrides` (honor signed DevTools overrides on
+`devtoolsScriptTag`, server-side i18n (`t` / `i18nLocale` / `i18nFormat` /
+`i18nInlineData` / `i18nHeadTags`), `withRequestOverrides` (honor signed DevTools overrides on
 server reads), and the
 `see()` family.
 
@@ -59,7 +60,7 @@ users bucket identically across launches. It ships in the companion artifact
 - [Configs](configs.md) — `getConfig`.
 - [Kill switches](killswitches.md) — `getKillswitch`.
 - [Experiments](experiments.md) — `universe(name).assign()`, `Assignment`, `track`.
-- [i18n](i18n.md) — SSR bootstrap + the client-side translation story.
+- [i18n](i18n.md) — server-side `t()` with plurals, locale-bound formatters, and the SSR head tags.
 - [Error reporting](error-reporting.md) — `see()` structured error reporting.
 - [Testing](testing.md) — `configureForTesting()` / `configureForOffline()` + the override helpers.
 - [OpenFeature](openfeature.md) — provider availability.

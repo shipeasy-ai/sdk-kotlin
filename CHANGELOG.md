@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.25.0 — 2026-12-12
+
+### Server-side i18n: `t()`, plurals, locale-bound formatters, head tags (shipeasy ops #743 / #744 / #740 parity)
+
+The SDK only rendered the loader tag, so SSR pages shipped raw keys until the
+browser loader ran. It now has the same i18n surface as sdk-ruby 4.9.1 and
+sdk-ts 9.7.0, as top-level functions backed by `configure()`:
+
+- `t(key, vars = emptyMap(), profile = null)` — server-side translate. Strings
+  come from `GET {cdnBaseUrl}/sdk/i18n/strings?profile=…` with the public
+  `clientKey`, cached per (key, profile) for the new
+  `configure(i18nCacheTtlSeconds = 60)`; a failed refresh keeps the last good
+  blob, and with none `t()` returns the key (logged at warn, never throws). A
+  numeric `count` picks `key.<category>` → `key.other` → `key` by the locale's
+  CLDR cardinal rule (sdk-ruby's table, ported exactly — no ICU4J), then
+  `{{var}}` interpolation and ICU `{count, plural, =0 {…} one {# …} other {# …}}`
+  expansion. Test/offline mode (and a network-off process) returns the key.
+- `i18nLocale(profile = null)` — the blob's `locale`, else the profile's
+  language (`ru` for `ru:prod`), else `en`.
+- `i18nFormat(profile = null)` → `I18nFormat` with `date`, `time`, `number`,
+  `currency`, `list` and `relative`, bound to that locale (java.text /
+  java.time, with built-in list-conjunction and relative-time tables). Never
+  throws: a bad date renders `"Invalid Date"`, like sdk-ts.
+- `i18nInlineData(profile = null)` — `<script id="i18n-data"
+  type="application/json">` with `<`, `>`, `&`, U+2028/2029 escaped.
+- `i18nHeadTags(profile = null, hideUntilReady = false)` — inline data + loader
+  tag for the SAME profile (the sdk-ruby #740 bug).
+- `i18nScriptTag` gains an optional `hideUntilReady` (backward compatible).
+
 ## 0.24.0 — 2026-11-21
 
 ### Overrides reach APIs on sibling subdomains (shipeasy ops #714)

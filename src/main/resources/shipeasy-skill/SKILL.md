@@ -20,7 +20,7 @@ native client for shipped Android apps (public client key, server-side eval over
 
 ```kotlin
 // build.gradle.kts — Android companion artifact (thin adapter over the core jar):
-implementation("ai.shipeasy:shipeasy-kotlin-android:0.24.0")
+implementation("ai.shipeasy:shipeasy-kotlin-android:0.25.0")
 ```
 
 ```kotlin
@@ -48,7 +48,7 @@ The rest of this skill covers the **server** SDK (`configure()` + `Client`).
 ## Install
 
 ```kotlin
-implementation("ai.shipeasy:shipeasy-kotlin:0.24.0")
+implementation("ai.shipeasy:shipeasy-kotlin:0.25.0")
 ```
 
 ## Configure once, evaluate per user
@@ -168,10 +168,16 @@ it; or `withRequestOverrides(cookie, overridesHeader) { ... }`); `Cookie` wins p
 
 ## Notes
 
-- **i18n:** the server SDK has no `t()`. Emit the loader tag via package-level
-  `i18nScriptTag()` (public client key) for SSR — every argument is optional and
-  falls back to `configure(clientKey = ..., profile = ...)`; rendering happens in
-  the browser client SDK. Reference:
+- **i18n:** top-level `t(key, vars, profile?)` translates on the server — a
+  numeric `count` picks the CLDR plural form (`key.one`/`key.few`/… →
+  `key.other` → `key`), `{{var}}` is interpolated, ICU `{count, plural, …}`
+  blocks are expanded; missing string → the key (always the key under
+  `configureForTesting()`). Strings are fetched with the public
+  `configure(clientKey = ...)` and cached per profile for
+  `i18nCacheTtlSeconds` (60). `i18nLocale(profile?)`, `i18nFormat(profile?)`
+  (`date`/`time`/`number`/`currency`/`list`/`relative`, never throw),
+  `i18nInlineData(profile?)`, and `i18nHeadTags(profile?)` (inline strings +
+  loader tag for the SAME profile) — or `i18nScriptTag()` alone. Reference:
   <https://shipeasy-ai.github.io/sdk-kotlin/pages/i18n.md>
 - **OpenFeature:** no provider bundled — use `getFlag` / `getFlagDetail` directly.
   Reference: <https://shipeasy-ai.github.io/sdk-kotlin/pages/openfeature.md>
