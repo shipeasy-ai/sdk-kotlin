@@ -8,15 +8,19 @@ The SDK only rendered the loader tag, so SSR pages shipped raw keys until the
 browser loader ran. It now has the same i18n surface as sdk-ruby 4.9.1 and
 sdk-ts 9.7.0, as top-level functions backed by `configure()`:
 
-- `t(key, vars = emptyMap(), profile = null)` — server-side translate. Strings
+- `t(key, fallback = null, vars = emptyMap(), profile = null)` — server-side
+  translate, in sdk-ts `i18n.t(key, fallback, vars)` order (plus a
+  `t(key, vars, profile = null)` overload for the no-fallback case). Strings
   come from `GET {cdnBaseUrl}/sdk/i18n/strings?profile=…` with the public
   `clientKey`, cached per (key, profile) for the new
   `configure(i18nCacheTtlSeconds = 60)`; a failed refresh keeps the last good
-  blob, and with none `t()` returns the key (logged at warn, never throws). A
-  numeric `count` picks `key.<category>` → `key.other` → `key` by the locale's
+  blob. A missing key or an unfetchable profile renders `fallback` with the same
+  variables and plural rules, else returns the key (logged at warn, never
+  throws). A numeric `count` picks `key.<category>` → `key.other` → `key` by the locale's
   CLDR cardinal rule (sdk-ruby's table, ported exactly — no ICU4J), then
   `{{var}}` interpolation and ICU `{count, plural, =0 {…} one {# …} other {# …}}`
-  expansion. Test/offline mode (and a network-off process) returns the key.
+  expansion. Test/offline mode (and a network-off process) returns the key
+  verbatim, even with a fallback.
 - `i18nLocale(profile = null)` — the blob's `locale`, else the profile's
   language (`ru` for `ru:prod`), else `en`.
 - `i18nFormat(profile = null)` → `I18nFormat` with `date`, `time`, `number`,

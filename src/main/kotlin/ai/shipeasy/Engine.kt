@@ -662,29 +662,56 @@ class Engine(
 
     /**
      * Translate [key] for [profile] (default: the configured profile) on the
-     * server, so SSR HTML carries the real copy before the loader runs.
+     * server, so SSR HTML carries the real copy before the loader runs. Same
+     * contract as sdk-ts `i18n.t(key, fallback, vars)` and sdk-ruby
+     * `Shipeasy::I18n.t`.
      *
      * - A numeric `count` variable picks a plural form: `key.<category>` for the
      *   locale's CLDR category, then `key.other`, then `key`.
      * - `{{var}}` placeholders are interpolated, then ICU
      *   `{count, plural, =0 {…} one {# …} other {# …}}` blocks expanded.
-     * - Missing blob (test/offline mode, network off, fetch failed) or missing
-     *   key → the key itself. Never throws.
+     * - A missing key, or a profile whose strings can't be fetched (no client
+     *   key, fetch failed), renders [fallback] with the same variables and plural
+     *   rules; with no fallback, the key itself.
+     * - Test/offline mode or a network-off process returns the key verbatim, so
+     *   tests assert against stable data. Never throws.
      */
     @JvmOverloads
-    fun t(key: String, vars: Map<String, Any?> = emptyMap(), profile: String? = null): String =
+    fun t(
+        key: String,
+        fallback: String? = null,
+        vars: Map<String, Any?> = emptyMap(),
+        profile: String? = null,
+    ): String =
         runCatching {
+            // Network off is the render-keys-only mode: the key, uninterpolated,
+            // even when a fallback is given (sdk-ruby `render_keys_only`).
+            if (offline) return key
             val p = profileFor(profile)
-            val blob = i18nLabels.fetch(p) ?: return key
+            val blob = i18nLabels.fetch(p)
             val locale = localeOf(blob, p)
-            val found = I18nPlurals.candidateKeys(key, vars, locale).firstOrNull { blob.strings.containsKey(it) }
-            var value = if (found != null) blob.strings.getValue(found) else key
+            val found = blob?.let { b ->
+                I18nPlurals.candidateKeys(key, vars, locale).firstOrNull { b.strings.containsKey(it) }
+            }
+            var value = when {
+                found != null -> blob.strings.getValue(found)
+                fallback != null -> fallback
+                else -> key
+            }
             for ((k, v) in vars) value = value.replace("{{$k}}", v?.toString() ?: "")
             I18nPlurals.format(value, vars, locale)
         }.getOrElse {
-            Log.warn("t('$key') failed, returning the key: ${it.message}")
-            key
+            Log.warn("t('$key') failed, returning the fallback or key: ${it.message}")
+            fallback ?: key
         }
+
+    /**
+     * [t] without a fallback, variables first: `t("q.count", mapOf("count" to 5))`
+     * (the shape of sdk-ruby's `i18n_t(key, vars)`).
+     */
+    @JvmOverloads
+    fun t(key: String, vars: Map<String, Any?>, profile: String? = null): String =
+        t(key, null, vars, profile)
 
     /**
      * BCP 47 locale for [profile]: the published blob's `locale`, else the

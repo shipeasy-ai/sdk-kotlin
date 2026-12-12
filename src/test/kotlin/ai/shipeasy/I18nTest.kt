@@ -123,6 +123,52 @@ class I18nTest {
         assertEquals(0, calls)
     }
 
+    // ---- fallback (sdk-ts i18n.t(key, fallback, vars) / sdk-ruby Shipeasy::I18n.t parity) ----
+
+    @Test
+    fun aMissingKeyRendersTheFallbackWithVarsAndPlurals() {
+        val e = engine("ru:prod") { _, _ -> blob("ru", ru) }
+        assertEquals("Welcome, Sam", e.t("email.subject", "Welcome, {{name}}", mapOf("name" to "Sam")))
+        assertEquals(
+            "5 вопросов",
+            e.t("nope", "{count, plural, one {# вопрос} few {# вопроса} many {# вопросов} other {# вопроса}}", mapOf("count" to 5)),
+        )
+        // a published key wins over the fallback
+        assertEquals("21 вопрос", e.t("q.count", "{{count}} questions", mapOf("count" to 21)))
+        // no fallback → the key, as before
+        assertEquals("nope", e.t("nope"))
+    }
+
+    @Test
+    fun anUnfetchableProfileRendersTheFallback() {
+        val failing = engine("ru:prod") { _, _ -> throw RuntimeException("cdn down") }
+        // locale still comes from the profile, so the ru plural rule applies
+        assertEquals("2 штуки", failing.t("k", "{count, plural, one {# штука} few {# штуки} other {# штук}}", mapOf("count" to 2)))
+        assertEquals("k", failing.t("k"))
+        val noKey = Engine(apiKey = "sk", isNetworkEnabled = true, disableTelemetry = true, disableInternalErrorReporting = true)
+        engines += noKey
+        assertEquals("Hi Sam", noKey.t("k", "Hi {{name}}", mapOf("name" to "Sam")))
+    }
+
+    @Test
+    fun testModeReturnsTheKeyEvenWithAFallback() {
+        configureForTesting(profile = "ru:prod")
+        assertEquals("email.subject", t("email.subject", "Welcome, {{name}}", mapOf("name" to "Sam")))
+        assertEquals("email.subject", t("email.subject", mapOf("name" to "Sam")))
+    }
+
+    @Test
+    fun facadeTakesFallbackThenVarsThenProfile() {
+        val e = engine { url, _ ->
+            if (url.endsWith("ru%3Aprod")) blob("ru", ru) else blob("en", mapOf())
+        }
+        installEngineForTests(e)
+        assertEquals("5 вопросов", t("q.count", "{{count}} questions", mapOf("count" to 5), "ru:prod"))
+        assertEquals("5 questions", t("q.count", "{{count}} questions", mapOf("count" to 5)))
+        assertEquals("q.count", t("q.count", mapOf("count" to 5)))
+        assertEquals("Hello", t("greeting", "Hello"))
+    }
+
     // ---- the fetch + cache ----
 
     @Test

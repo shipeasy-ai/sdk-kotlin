@@ -434,15 +434,30 @@ fun i18nScriptTag(
 
 /**
  * Translate [key] on the server for [profile] (default: the `profile` passed to
- * [configure]). A numeric `count` in [vars] picks the plural form (`key.one`,
- * `key.few`, … per the locale's CLDR rule, then `key.other`, then `key`);
- * `{{var}}` placeholders are filled and ICU `{count, plural, …}` blocks
- * expanded. Returns the key itself when the strings can't be fetched (test /
- * offline mode, network off) or the key isn't published. Never throws.
+ * [configure]) — sdk-ts `i18n.t(key, fallback, vars)` parity. A numeric `count`
+ * in [vars] picks the plural form (`key.one`, `key.few`, … per the locale's CLDR
+ * rule, then `key.other`, then `key`); `{{var}}` placeholders are filled and ICU
+ * `{count, plural, …}` blocks expanded. A missing key or unfetchable profile
+ * renders [fallback] the same way (no fallback → the key). Test / offline mode
+ * and a network-off process return the key verbatim. Never throws.
+ *
+ * ```kotlin
+ * t("email.welcome.subject", "Welcome, {{name}}", mapOf("name" to user.name))
+ * t("q.count", "{{count}} questions", mapOf("count" to 5), profile = "ru:prod")
+ * ```
  */
 @JvmOverloads
-fun t(key: String, vars: Map<String, Any?> = emptyMap(), profile: String? = null): String =
-    requireEngine("t").t(key, vars, profile)
+fun t(
+    key: String,
+    fallback: String? = null,
+    vars: Map<String, Any?> = emptyMap(),
+    profile: String? = null,
+): String = requireEngine("t").t(key, fallback, vars, profile)
+
+/** [t] without a fallback, variables first: `t("q.count", mapOf("count" to 5))`. */
+@JvmOverloads
+fun t(key: String, vars: Map<String, Any?>, profile: String? = null): String =
+    requireEngine("t").t(key, null, vars, profile)
 
 /**
  * BCP 47 locale of [profile]: the published blob's `locale`, else the profile's

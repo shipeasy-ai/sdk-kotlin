@@ -168,11 +168,13 @@ it; or `withRequestOverrides(cookie, overridesHeader) { ... }`); `Cookie` wins p
 
 ## Notes
 
-- **i18n:** top-level `t(key, vars, profile?)` translates on the server — a
-  numeric `count` picks the CLDR plural form (`key.one`/`key.few`/… →
-  `key.other` → `key`), `{{var}}` is interpolated, ICU `{count, plural, …}`
-  blocks are expanded; missing string → the key (always the key under
-  `configureForTesting()`). Strings are fetched with the public
+- **i18n:** top-level `t(key, fallback?, vars, profile?)` (sdk-ts
+  `i18n.t(key, fallback, vars)` order; also `t(key, vars, profile?)`) translates
+  on the server — a numeric `count` picks the CLDR plural form
+  (`key.one`/`key.few`/… → `key.other` → `key`), `{{var}}` is interpolated, ICU
+  `{count, plural, …}` blocks are expanded; missing key or unfetchable strings →
+  `fallback` rendered the same way, else the key (always the key under
+  `configureForTesting()` / network off). Strings are fetched with the public
   `configure(clientKey = ...)` and cached per profile for
   `i18nCacheTtlSeconds` (60). `i18nLocale(profile?)`, `i18nFormat(profile?)`
   (`date`/`time`/`number`/`currency`/`list`/`relative`, never throw),
