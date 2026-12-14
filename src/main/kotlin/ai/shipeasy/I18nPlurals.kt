@@ -10,13 +10,14 @@ import java.math.BigInteger
  * 1. Suffix keys — with a numeric `count`, `t("q.count", mapOf("count" to 5))`
  *    looks up `q.count.<category>` (zero/one/two/few/many/other), then
  *    `q.count.other`, then `q.count`.
- * 2. ICU blocks in a value — `{count, plural, =0 {…} one {# …} other {# …}}`;
- *    `#` is the count and an exact `=N` branch wins over the category.
+ * 2. ICU `{n, plural, …}` / `{n, selectordinal, …}` blocks — rendered by
+ *    [I18nMessage], which asks [category] / [ordinalCategory] here.
  *
  * The JVM's own plural data lives in ICU4J, which we do not depend on (the SDK
  * keeps zero heavy runtime deps), so the CLDR cardinal rules for common locales
  * are inlined below; any other locale uses the English rule. The table must stay
  * identical to sdk-ruby's so a string renders the same form on every server.
+ * The ORDINAL table (`selectordinal`) covers every locale the cardinal one does.
  */
 // (n, i, isInt) → category. i = integer part of |n|; isInt = CLDR `v == 0`.
 private typealias Rule = (Double, Long, Boolean) -> String
@@ -84,6 +85,56 @@ internal object I18nPlurals {
         "id" to OTHER, "ms" to OTHER,
     )
 
+    // ---- ordinal rules (CLDR ordinals.xml; `selectordinal`) ----
+    // Ordinal operands are integers; a fractional value is always `other`
+    // (`n % 10 = 1` can't hold for 1.5, and `n = 1` neither).
+
+    private val ORD_EN: Rule = { _, i, int ->
+        val m10 = i % 10
+        val m100 = i % 100
+        when {
+            !int -> "other"
+            m10 == 1L && m100 != 11L -> "one"
+            m10 == 2L && m100 != 12L -> "two"
+            m10 == 3L && m100 != 13L -> "few"
+            else -> "other"
+        }
+    }
+    private val ORD_ONE_IS_1: Rule = { _, i, int -> if (int && i == 1L) "one" else "other" } // fr, ms, vi
+    private val ORD_SV: Rule = { _, i, int ->
+        if (int && (i % 10 == 1L || i % 10 == 2L) && i % 100 != 11L && i % 100 != 12L) "one" else "other"
+    }
+    private val ORD_HU: Rule = { _, i, int -> if (int && (i == 1L || i == 5L)) "one" else "other" }
+    private val ORD_CA: Rule = { _, i, int ->
+        when {
+            !int -> "other"
+            i == 1L || i == 3L -> "one"
+            i == 2L -> "two"
+            i == 4L -> "few"
+            else -> "other"
+        }
+    }
+    private val ORD_IT: Rule = { _, i, int -> if (int && (i == 11L || i == 8L || i == 80L || i == 800L)) "many" else "other" }
+    private val ORD_UK: Rule = { _, i, int -> if (int && i % 10 == 3L && i % 100 != 13L) "few" else "other" }
+    private val ORD_BE: Rule = { _, i, int ->
+        if (int && (i % 10 == 2L || i % 10 == 3L) && i % 100 != 12L && i % 100 != 13L) "few" else "other"
+    }
+
+    // Every cardinal-table locale; those not listed here (de, nl, da, nb, no, fi,
+    // et, es, el, tr, bg, he, pt, ru, pl, cs, sk, ar, ja, zh, ko, th, id) are
+    // `other`-only in CLDR. An unknown locale uses English, like the cardinals.
+    private val ORDINAL_RULES: Map<String, Rule> = mapOf(
+        "en" to ORD_EN,
+        "fr" to ORD_ONE_IS_1, "ms" to ORD_ONE_IS_1, "vi" to ORD_ONE_IS_1,
+        "sv" to ORD_SV, "hu" to ORD_HU, "ca" to ORD_CA, "it" to ORD_IT,
+        "uk" to ORD_UK, "be" to ORD_BE,
+        "de" to OTHER, "nl" to OTHER, "da" to OTHER, "nb" to OTHER, "no" to OTHER,
+        "fi" to OTHER, "et" to OTHER, "es" to OTHER, "el" to OTHER, "tr" to OTHER,
+        "bg" to OTHER, "he" to OTHER, "pt" to OTHER, "ru" to OTHER, "pl" to OTHER,
+        "cs" to OTHER, "sk" to OTHER, "ar" to OTHER, "ja" to OTHER, "zh" to OTHER,
+        "ko" to OTHER, "th" to OTHER, "id" to OTHER,
+    )
+
     private val LANG_SPLIT = Regex("[:_\\-]")
 
     /** CLDR cardinal category of [n] for [locale] (a BCP 47 tag or a `ru:prod` profile). */
@@ -94,6 +145,13 @@ internal object I18nPlurals {
         val int = isIntegral(n)
         val i = Math.floor(abs).toLong()
         return (RULES[lang] ?: ONE_OTHER)(abs, i, int)
+    }
+
+    /** CLDR ORDINAL category of [n] for [locale] (`selectordinal`: 1st / 2nd / 3rd / 4th). */
+    fun ordinalCategory(locale: String?, n: Number): String {
+        val lang = (locale ?: "").split(LANG_SPLIT).first().lowercase()
+        val abs = Math.abs(n.toDouble())
+        return (ORDINAL_RULES[lang] ?: ORD_EN)(abs, Math.floor(abs).toLong(), isIntegral(n))
     }
 
     // Integer types, plus a fractional type holding a whole value (Ruby's
@@ -116,82 +174,5 @@ internal object I18nPlurals {
         val n = countOf(variables) ?: return listOf(key)
         val cat = category(locale, n)
         return if (cat == "other") listOf("$key.other", key) else listOf("$key.$cat", "$key.other", key)
-    }
-
-    /** `2.0` renders as `2` (Ruby's fmt_num), everything else as-is. */
-    fun fmtNum(v: Number): String = when (v) {
-        is Double, is Float -> {
-            val d = v.toDouble()
-            if (d == Math.floor(d) && Math.abs(d) < 1e15) d.toLong().toString() else d.toString()
-        }
-        is BigDecimal -> v.stripTrailingZeros().toPlainString()
-        else -> v.toString()
-    }
-
-    private val HEAD = Regex("\\{\\s*(\\w+)\\s*,\\s*plural\\s*,")
-
-    /**
-     * Expand ICU plural blocks; malformed blocks or a non-numeric variable leave
-     * the text verbatim — a typo in one translation must not take a page down.
-     */
-    fun format(text: String, variables: Map<String, Any?>, locale: String?): String {
-        if (!text.contains("plural")) return text
-        val out = StringBuilder()
-        var last = 0
-        var pos = 0
-        while (true) {
-            val m = HEAD.find(text, pos) ?: break
-            val start = m.range.first
-            val headEnd = m.range.last + 1
-            pos = headEnd
-            val blockEnd = balancedEnd(text, start) ?: continue
-            val v = finite(variables[m.groupValues[1]]) ?: continue
-            val branches = parseBranches(text.substring(headEnd, blockEnd - 1)) ?: continue
-            val num = fmtNum(v)
-            val chosen = branches["=$num"] ?: branches[category(locale, v)] ?: branches["other"] ?: continue
-            out.append(text, last, start).append(format(chosen, variables, locale).replace("#", num))
-            last = blockEnd
-            pos = blockEnd
-        }
-        return if (last == 0) text else out.append(text, last, text.length).toString()
-    }
-
-    /** Index just past the `}` closing the `{` at [open], or null. */
-    private fun balancedEnd(s: String, open: Int): Int? {
-        var depth = 0
-        var i = open
-        while (i < s.length) {
-            when (s[i]) {
-                '{' -> depth++
-                '}' -> {
-                    depth--
-                    if (depth == 0) return i + 1
-                }
-            }
-            i++
-        }
-        return null
-    }
-
-    // Ruby's `\s` (ASCII whitespace) — Char.isWhitespace would also accept
-    // Unicode spaces and drift from the reference parser.
-    private fun isSpace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000c' || c == '\u000b'
-
-    private fun parseBranches(spec: String): Map<String, String>? {
-        val branches = LinkedHashMap<String, String>()
-        var i = 0
-        while (true) {
-            while (i < spec.length && isSpace(spec[i])) i++
-            if (i >= spec.length) break
-            val selStart = i
-            while (i < spec.length && spec[i] != '{' && !isSpace(spec[i])) i++
-            val selector = spec.substring(selStart, i)
-            while (i < spec.length && isSpace(spec[i])) i++
-            if (selector.isEmpty() || i >= spec.length || spec[i] != '{') return null
-            val close = balancedEnd(spec, i) ?: return null
-            branches[selector] = spec.substring(i + 1, close - 1)
-            i = close
-        }
-        return branches
     }
 }

@@ -668,8 +668,11 @@ class Engine(
      *
      * - A numeric `count` variable picks a plural form: `key.<category>` for the
      *   locale's CLDR category, then `key.other`, then `key`.
-     * - `{{var}}` placeholders are interpolated, then ICU
-     *   `{count, plural, =0 {…} one {# …} other {# …}}` blocks expanded.
+     * - The value is rendered as an ICU message ([I18nMessage], the subset every
+     *   Shipeasy renderer shares): `{{var}}` / `{var}`, `{n, number}`,
+     *   `{d, date}` / `{d, time}`, `{n, plural, …}`, `{n, selectordinal, …}` and
+     *   `{g, select, …}`. A missing variable or a malformed block renders its
+     *   source text verbatim.
      * - A missing key, or a profile whose strings can't be fetched (no client
      *   key, fetch failed), renders [fallback] with the same variables and plural
      *   rules; with no fallback, the key itself.
@@ -693,13 +696,12 @@ class Engine(
             val found = blob?.let { b ->
                 I18nPlurals.candidateKeys(key, vars, locale).firstOrNull { b.strings.containsKey(it) }
             }
-            var value = when {
+            val value = when {
                 found != null -> blob.strings.getValue(found)
                 fallback != null -> fallback
                 else -> key
             }
-            for ((k, v) in vars) value = value.replace("{{$k}}", v?.toString() ?: "")
-            I18nPlurals.format(value, vars, locale)
+            I18nMessage.format(value, vars, locale)
         }.getOrElse {
             Log.warn("t('$key') failed, returning the fallback or key: ${it.message}")
             fallback ?: key

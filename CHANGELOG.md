@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.26.0 — 2026-12-13
+
+### ICU message syntax in `t()`: select, selectordinal, number, date — the cross-renderer subset
+
+`t()` values and fallbacks now render the same ICU MessageFormat subset, with
+the same output, as sdk-ts 9.8.0 `i18n.t`, the CDN loader's `window.i18n.t`
+and the other server SDKs:
+
+- `{name}` (simple argument), alongside `{{name}}`.
+- `{n, number}` with styles `integer` / `percent`.
+- `{d, date}` / `{d, time}` with styles `short` / `medium` / `long` / `full`,
+  from a `java.time` value, `java.util.Date` / `Calendar`, epoch ms or an
+  ISO-8601 string.
+- `{n, plural, …}` now takes `offset:k` (`=N` matches the raw value, the
+  category the value minus the offset), and `#` is locale-formatted
+  (`1,200` / `1.200`).
+- `{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}`, backed by a
+  new built-in CLDR ordinal rule table covering every locale of the cardinal
+  table.
+- `{g, select, … other {…}}`; a `select` inside a plural keeps the plural's `#`.
+
+One parser (`I18nMessage`) replaces the old `{{var}}` replace-loop and the
+ad-hoc plural-block expander. Behaviour changes, all to match the other
+renderers: a missing or `null` variable now leaves its placeholder verbatim
+(`{{name}}` previously rendered as an empty string for a `null` value), a
+whole-number `Double` renders as `2` not `2.0`, numeric strings count as numbers
+in plural blocks, variable values are never re-parsed as messages, and a
+block with no matching branch and no `other` stays verbatim. Never throws.
+
+`I18nFormat.date()`'s default numeric date now follows CLDR's `yMd` pattern
+(Intl's default) for the built-in languages: `5.3.2026` in `de`, `5-3-2026` in
+`nl`, `2026/3/5` in `ja` (it was the SHORT pattern with a 4-digit year,
+`05.03.2026` in `de`). English and regional variants whose pattern differs keep
+the JDK's region-aware SHORT pattern.
+
+The 64 golden vectors (`src/test/resources/i18n-message-vectors.json`, vendored
+byte-for-byte from the shipeasy monorepo) all pass.
+
 ## 0.25.0 — 2026-12-12
 
 ### Server-side i18n: `t()`, plurals, locale-bound formatters, head tags (shipeasy ops #743 / #744 / #740 parity)

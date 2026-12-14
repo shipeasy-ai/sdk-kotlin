@@ -118,6 +118,20 @@ class I18nFormat internal constructor(private val localeTag: () -> String?) {
     }
 
     /**
+     * A ratio as a percentage in the locale's style (`0.25` → `25%` in `en`,
+     * `25 %` in `de`): `Intl.NumberFormat` `style: "percent"`, 0 fraction digits
+     * by default. Used by the `{n, number, percent}` message argument.
+     */
+    internal fun percent(value: Number?, minFractionDigits: Int? = null, maxFractionDigits: Int? = null): String =
+        safe(value.toString()) {
+            val l = javaLocale(locale)
+            val nf = numberFormat("p|$minFractionDigits|$maxFractionDigits", l) {
+                NumberFormat.getPercentInstance(it).apply { applyFractions(minFractionDigits, maxFractionDigits) }
+            }
+            formatNumber(nf, value)
+        }
+
+    /**
      * A money amount in ISO 4217 [currency] (`"EUR"`), placed and spaced the
      * locale's way (`10,00 €` in `ru`, `€10.00` in `en`). Fraction digits default
      * to the currency's own (2 for EUR, 0 for JPY).
@@ -255,12 +269,37 @@ class I18nFormat internal constructor(private val localeTag: () -> String?) {
             return if (l == null || l.language.isNullOrEmpty()) Locale.getDefault() else l
         }
 
-        // The locale's SHORT date with the year widened to 4 digits: Intl's
-        // default numeric date is `12/11/2026`, CLDR SHORT is `12/11/26`.
+        // Intl's default date is the CLDR `yMd` skeleton (`5.3.2026` in `de`),
+        // which the JDK only exposes from Java 19 (`ofLocalizedPattern`). So: the
+        // CLDR yMd pattern per language (checked against ICU 78 / CLDR 48; `iw` /
+        // `in` are Java 11's names for `he` / `id`), and
+        // for English, unlisted languages and regions whose yMd differs from
+        // their language's, the locale's SHORT date with the year widened to 4
+        // digits (`M/d/yy` → `M/d/y`; region-aware, so en-GB stays `dd/MM/y`).
+        private val YMD: Map<String, String> = mapOf(
+            "de" to "d.M.y", "da" to "d.M.y", "nb" to "d.M.y", "no" to "d.M.y", "fi" to "d.M.y",
+            "et" to "d.M.y", "he" to "d.M.y", "iw" to "d.M.y", "be" to "d.M.y",
+            "nl" to "d-M-y", "sv" to "y-MM-dd",
+            "fr" to "dd/MM/y", "it" to "dd/MM/y", "pt" to "dd/MM/y",
+            "es" to "d/M/y", "ca" to "d/M/y", "el" to "d/M/y", "vi" to "d/M/y", "id" to "d/M/y", "in" to "d/M/y", "ms" to "d/M/y",
+            "ru" to "dd.MM.y", "uk" to "dd.MM.y", "tr" to "dd.MM.y",
+            "pl" to "d.MM.y", "bg" to "d.MM.y 'г'.",
+            "cs" to "d. M. y", "sk" to "d. M. y", "hu" to "y. MM. dd.",
+            "ja" to "y/M/d", "zh" to "y/M/d", "ko" to "y. M. d.",
+        )
+        private val YMD_REGION_DIFFERS = setOf("fr-CA", "fr-CH", "nl-BE", "zh-HK", "zh-MO")
+
         private fun defaultDate(l: Locale): DateTimeFormatter {
+            val ymd = YMD[l.language]
+            if (ymd != null && (l.country.isEmpty() || "${l.language}-${l.country}" !in YMD_REGION_DIFFERS)) {
+                return DateTimeFormatter.ofPattern(ymd, l)
+            }
             val p = DateTimeFormatterBuilder.getLocalizedDateTimePattern(FormatStyle.SHORT, null, IsoChronology.INSTANCE, l)
             return DateTimeFormatter.ofPattern(p.replace(Regex("(?<!y)yy(?!y)"), "y"), l)
         }
+
+        /** [value] as a date, or null when [date] would render "Invalid Date". */
+        internal fun toZonedOrNull(value: Any?): ZonedDateTime? = runCatching { toZoned(value, null) }.getOrNull()
 
         private fun toZoned(value: Any?, zone: ZoneId?): ZonedDateTime? {
             val z = zone ?: ZoneId.systemDefault()

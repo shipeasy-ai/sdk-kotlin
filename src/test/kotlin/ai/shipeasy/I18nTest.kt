@@ -169,6 +169,55 @@ class I18nTest {
         assertEquals("Hello", t("greeting", "Hello"))
     }
 
+    // ---- ICU message syntax through the public t() ----
+
+    @Test
+    fun tRendersSelectAndDateArgumentsInTheProfileLocale() {
+        val e = engine { url, _ ->
+            if (url.endsWith("de%3Aprod")) {
+                blob("de", mapOf("due" to "{who, select, female {Sie} other {Es}} ist fällig am {d, date}"))
+            } else {
+                blob("en", mapOf("reply" to "{g, select, female {She} male {He} other {They}} replied on {d, date}"))
+            }
+        }
+        installEngineForTests(e)
+        val d = "2026-03-05T12:00:00Z"
+        assertEquals("She replied on 3/5/2026", t("reply", mapOf("g" to "female", "d" to d)))
+        assertEquals("They replied on 3/5/2026", t("reply", mapOf("g" to "robot", "d" to d)))
+        assertEquals("Sie ist fällig am 5.3.2026", t("due", null, mapOf("who" to "female", "d" to d), "de:prod"))
+        // a java.time value works as well as an ISO string; a bad one stays verbatim
+        assertEquals("Es ist fällig am 5.3.2026", t("due", null, mapOf("who" to 1, "d" to java.time.LocalDate.of(2026, 3, 5)), "de:prod"))
+        assertEquals("{g, select, female {She} male {He} other {They}} replied on 3/5/2026", t("reply", mapOf("g" to null, "d" to d)))
+        assertEquals("They replied on {d, date}", t("reply", mapOf("g" to "x", "d" to "soon")))
+        // the fallback goes through the same formatter
+        assertEquals("1st place", t("missing", "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place", mapOf("n" to 1)))
+    }
+
+    @Test
+    fun aMissingVariableStaysVerbatimAndValuesAreNeverParsed() {
+        val e = engine { _, _ -> blob("en", mapOf("hi" to "Hi {{name}}, {n, number, percent} done")) }
+        assertEquals("Hi {{name}}, 25% done", e.t("hi", mapOf("n" to 0.25)))
+        assertEquals("Hi {x}, {n, number, percent} done", e.t("hi", mapOf("name" to "{x}", "x" to "no")))
+    }
+
+    @Test
+    fun ordinalRulesCoverTheCardinalLocales() {
+        assertEquals("one", I18nPlurals.ordinalCategory("en", 21))
+        assertEquals("two", I18nPlurals.ordinalCategory("en", 42))
+        assertEquals("few", I18nPlurals.ordinalCategory("en", 3))
+        assertEquals("other", I18nPlurals.ordinalCategory("en", 13))
+        assertEquals("one", I18nPlurals.ordinalCategory("fr", 1))
+        assertEquals("other", I18nPlurals.ordinalCategory("fr", 21))
+        assertEquals("many", I18nPlurals.ordinalCategory("it", 8))
+        assertEquals("one", I18nPlurals.ordinalCategory("sv", 22))
+        assertEquals("few", I18nPlurals.ordinalCategory("ca", 4))
+        assertEquals("few", I18nPlurals.ordinalCategory("uk", 23))
+        assertEquals("one", I18nPlurals.ordinalCategory("hu", 5))
+        assertEquals("other", I18nPlurals.ordinalCategory("ru", 1))
+        assertEquals("other", I18nPlurals.ordinalCategory("de", 1))
+        assertEquals("other", I18nPlurals.ordinalCategory("en", 1.5))
+    }
+
     // ---- the fetch + cache ----
 
     @Test
@@ -220,14 +269,14 @@ class I18nTest {
 
     @Test
     fun leavesMalformedBlocksAndMissingVariablesVerbatim() {
-        assertEquals("{n, plural, one {x}", I18nPlurals.format("{n, plural, one {x}", mapOf("n" to 1), "en"))
+        assertEquals("{n, plural, one {x}", I18nMessage.format("{n, plural, one {x}", mapOf("n" to 1), "en"))
         assertEquals(
             "{n, plural, one {x} other {y}}",
-            I18nPlurals.format("{n, plural, one {x} other {y}}", emptyMap(), "en"),
+            I18nMessage.format("{n, plural, one {x} other {y}}", emptyMap(), "en"),
         )
         assertEquals(
             "a 3 ms",
-            I18nPlurals.format(
+            I18nMessage.format(
                 "{n, plural, one {a {m, plural, one {# m} other {# ms}}} other {# n}}",
                 mapOf("n" to 1, "m" to 3),
                 "en",

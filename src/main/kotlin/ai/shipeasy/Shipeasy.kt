@@ -436,8 +436,10 @@ fun i18nScriptTag(
  * Translate [key] on the server for [profile] (default: the `profile` passed to
  * [configure]) — sdk-ts `i18n.t(key, fallback, vars)` parity. A numeric `count`
  * in [vars] picks the plural form (`key.one`, `key.few`, … per the locale's CLDR
- * rule, then `key.other`, then `key`); `{{var}}` placeholders are filled and ICU
- * `{count, plural, …}` blocks expanded. A missing key or unfetchable profile
+ * rule, then `key.other`, then `key`); the value renders as an ICU message —
+ * `{{var}}` / `{var}`, `{n, number}`, `{d, date}` / `{d, time}`, `{n, plural, …}`,
+ * `{n, selectordinal, …}`, `{g, select, …}` (a missing variable or malformed
+ * block stays verbatim). A missing key or unfetchable profile
  * renders [fallback] the same way (no fallback → the key). Test / offline mode
  * and a network-off process return the key verbatim. Never throws.
  *
