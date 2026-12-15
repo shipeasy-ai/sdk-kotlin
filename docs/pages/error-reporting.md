@@ -1,5 +1,7 @@
 # Error reporting — `see()`
 
+> Needs `ErrorsModule` (`ai.shipeasy.errors`) when you pass a `modules` list to `configure` — see [Modules](modules.md).
+
 The Kotlin SDK ships the `see()` structured-error surface (parity with
 `@shipeasy/sdk` and the Python reference). It reports a **handled** error along
 with its product *consequence* — not just a stack trace — fire-and-forget to

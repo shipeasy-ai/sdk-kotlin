@@ -41,6 +41,14 @@ heavyweight object: `overrideFlag` / `overrideConfig` / `overrideExperiment` /
 server reads), and the
 `see()` family.
 
+## Modular: load only what you use
+
+The SDK is a small core plus five modules — flags, experiments, events, errors
+and i18n — each in its own package (`ai.shipeasy.flags`, …). Pass the ones you
+use to `configure(apiKey, modules = listOf(FlagsModule, ErrorsModule))` and the
+others are never loaded, fetched or polled. Without `modules` every module
+starts. See [Modules](modules.md).
+
 ## Shipping in an Android app? Use `ShipeasyClient`
 
 `configure()` / `Client(user)` above is the **server** SDK — it holds a server
@@ -56,6 +64,7 @@ users bucket identically across launches. It ships in the companion artifact
 
 - [Installation](installation.md) — Gradle/Maven dependency, runtime, imports, and the canonical `configure()` reference.
 - [Configuration](configuration.md) — `configure()` in full, the `attributes` transform, init/poll.
+- [Modules](modules.md) — the core + five modules, and the `modules` list that picks them.
 - [Flags](flags.md) — `getFlag` / `getFlagDetail`.
 - [Configs](configs.md) — `getConfig`.
 - [Kill switches](killswitches.md) — `getKillswitch`.

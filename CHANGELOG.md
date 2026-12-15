@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.27.0 — 2026-12-15
+
+### Modular SDK — start only the modules you use
+
+The SDK is now a small core plus five modules, each in its own package with one
+descriptor object:
+
+| Module | Descriptor | Covers |
+| --- | --- | --- |
+| flags | `ai.shipeasy.flags.FlagsModule` | `getFlag`, `getFlagDetail`, `getConfig`, `getKillswitch`, `overrideFlag` / `overrideConfig` |
+| experiments | `ai.shipeasy.experiments.ExperimentsModule` | `universe(name).assign()`, exposures, `overrideExperiment`, sticky bucketing |
+| events | `ai.shipeasy.events.EventsModule` | `track()` |
+| errors | `ai.shipeasy.errors.ErrorsModule` | `see()` / `seeViolation()` |
+| i18n | `ai.shipeasy.i18n.I18nModule` | `t()`, `i18nLocale()`, `i18nFormat()`, the i18n SSR tags |
+
+- `configure`, `configureForTesting`, `configureForOffline` and
+  `configureClient` gain an overload that takes
+  `modules: List<ShipeasyModule>`:
+  `configure(apiKey, modules = listOf(FlagsModule, ErrorsModule))`. Only listed
+  modules fetch, poll and answer: `/sdk/flags` is fetched for flags or
+  experiments, `/sdk/experiments` only for experiments, and with neither there
+  is no fetch and no poll. The native client posts `/sdk/evaluate` only when
+  flags or experiments is listed (the two share the one response).
+- A read whose module is not configured never throws: it logs one warning per
+  module and API, naming the descriptor to add, and returns the not-ready
+  default (`getFlag` → default, `universe().assign()` → not enrolled, `track` /
+  `see` → nothing sent, `t` → fallback or key, i18n tags → `""`).
+  `overrideFlag` / `overrideConfig` / `overrideExperiment` throw
+  `IllegalStateException` without their module.
+- Unchanged for existing integrations: the calls without `modules` (and the
+  public `Engine` constructors and factories) start every module. All public
+  types keep their `ai.shipeasy` names, so existing code compiles unchanged.
+- Core never names a module class except the barrel list, so a modular
+  `configure` never loads the unlisted modules and R8 can drop them.
+  `ModuleIsolationTest` checks this with a bytecode scan and a child class
+  loader per module.
+- New `Engine.moduleNames` / `ShipeasyClient.moduleNames` report what started.
+- Internal: `I18nMessage` / `I18nPlurals` / `I18nLabels` moved to
+  `ai.shipeasy.i18n`; the evaluator and signed request overrides moved to the
+  internal `ai.shipeasy.rules`.
+- No bug-reports module: the Kotlin SDK has no public bug / feature intake.
+
 ## 0.26.0 — 2026-12-13
 
 ### ICU message syntax in `t()`: select, selectordinal, number, date — the cross-renderer subset

@@ -6,6 +6,11 @@ first-call-wins), so a suite can reconfigure freely between cases. You read
 results through the ordinary `Client(user)` and seed values with the top-level
 override helpers.
 
+Both take the same optional `modules` list as `configure()`. Omit it to start
+every module; pass it to test code that runs with fewer (seeding flags or
+configs needs `FlagsModule`, seeding experiments needs `ExperimentsModule`, and
+the override helpers throw without their module). See [Modules](modules.md).
+
 ## `configureForTesting(...)` — seed values, zero network
 
 Drop-in sibling of `configure()` with **no network, ever** (no api key needed).

@@ -20,7 +20,7 @@ public class GenReadme {
     static final String PAGES = "https://" + OWNER + ".github.io/" + REPO;
 
     static final String[] PAGE_ORDER = {
-        "overview", "installation", "configuration", "flags", "configs",
+        "overview", "installation", "configuration", "modules", "flags", "configs",
         "killswitches", "experiments", "i18n", "error-reporting", "testing",
         "openfeature", "advanced"
     };
@@ -28,7 +28,8 @@ public class GenReadme {
     static final Map<String, String> BLURB = new LinkedHashMap<>();
     static {
         TITLE.put("overview", "Overview"); TITLE.put("installation", "Installation");
-        TITLE.put("configuration", "Configuration"); TITLE.put("flags", "Feature flags");
+        TITLE.put("configuration", "Configuration"); TITLE.put("modules", "Modules");
+        TITLE.put("flags", "Feature flags");
         TITLE.put("configs", "Dynamic configs"); TITLE.put("killswitches", "Kill switches");
         TITLE.put("experiments", "Experiments"); TITLE.put("i18n", "Internationalization");
         TITLE.put("error-reporting", "Error reporting"); TITLE.put("testing", "Testing");
@@ -36,6 +37,7 @@ public class GenReadme {
         BLURB.put("overview", "The `configure()` + `Client(user)` model.");
         BLURB.put("installation", "Install (Gradle/Maven), Ktor / Spring, `configure()` wiring.");
         BLURB.put("configuration", "Keys, `attributes`, one-shot vs poll, every option.");
+        BLURB.put("modules", "Core + five modules: list only the ones you use in `configure`.");
         BLURB.put("flags", "`getFlag`, `getFlagDetail`, defaults.");
         BLURB.put("configs", "`getConfig`, typed reads, defaults.");
         BLURB.put("killswitches", "`getKillswitch`, named switches.");

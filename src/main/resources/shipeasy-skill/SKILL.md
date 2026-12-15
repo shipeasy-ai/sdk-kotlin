@@ -20,7 +20,7 @@ native client for shipped Android apps (public client key, server-side eval over
 
 ```kotlin
 // build.gradle.kts — Android companion artifact (thin adapter over the core jar):
-implementation("ai.shipeasy:shipeasy-kotlin-android:0.26.0")
+implementation("ai.shipeasy:shipeasy-kotlin-android:0.27.0")
 ```
 
 ```kotlin
@@ -48,7 +48,7 @@ The rest of this skill covers the **server** SDK (`configure()` + `Client`).
 ## Install
 
 ```kotlin
-implementation("ai.shipeasy:shipeasy-kotlin:0.26.0")
+implementation("ai.shipeasy:shipeasy-kotlin:0.27.0")
 ```
 
 ## Configure once, evaluate per user
@@ -75,6 +75,28 @@ flags.getKillswitch("payments")                     // → true means killed
 
 `configure()` is first-config-wins and owns the fetch lifecycle (one-shot by
 default; `poll = true` for a background refresh — you never call `init()`).
+
+### Modules — start only what the app uses
+
+Core + five modules, one package each. Pass the ones the code uses; the rest are
+never loaded, fetched or polled. Without `modules`, every module starts.
+
+```kotlin
+import ai.shipeasy.flags.FlagsModule              // getFlag / getFlagDetail / getConfig / getKillswitch
+import ai.shipeasy.experiments.ExperimentsModule  // universe(name).assign(), exposures
+import ai.shipeasy.events.EventsModule            // track()
+import ai.shipeasy.errors.ErrorsModule            // see() / seeViolation()
+import ai.shipeasy.i18n.I18nModule                // t(), i18nFormat(), i18n SSR tags
+
+configure(apiKey = System.getenv("SHIPEASY_SERVER_KEY"), modules = listOf(FlagsModule, ErrorsModule))
+```
+
+A read whose module is missing logs one warning (naming the module to add) and
+returns its default (`getFlag` → default, `see()` → no-op, `t()` → fallback) —
+it never throws. `overrideFlag` / `overrideConfig` / `overrideExperiment`
+throw without their module. `configureForTesting` / `configureForOffline` /
+`configureClient` take the same `modules` list. Reference:
+<https://shipeasy-ai.github.io/sdk-kotlin/pages/modules.md>
 Reference: <https://shipeasy-ai.github.io/sdk-kotlin/pages/configuration.md> ·
 <https://shipeasy-ai.github.io/sdk-kotlin/pages/flags.md>
 

@@ -35,6 +35,28 @@ for advanced/back-compat use, but no page, snippet, skill, or the README should
 tell a user to construct or call an `Engine`. New user-facing capability should
 get a `configure`-style or top-level affordance, then be documented through it.
 
+## Modules
+
+The SDK is a core (`ai.shipeasy`) plus five modules, one package each:
+`flags`, `experiments`, `events`, `errors`, `i18n` (descriptors `FlagsModule`,
+`ExperimentsModule`, …). flags and experiments share the internal
+`ai.shipeasy.rules` package (blobs, evaluator, signed request overrides). The
+rules (see `docs/pages/modules.md` and the monorepo `sdk-design` skill):
+
+- Core holds no feature logic and never names a module class. It reaches a
+  module through the internal interfaces in `Modules.kt` (`FlagsFeature`, …),
+  looked up by module name. The ONE exception is `AllModules`, the barrel list
+  used only by the calls without a `modules` list.
+- A new public read goes on `Engine` / `Client` / `ShipeasyClient` as a
+  delegate: missing module ⇒ `MissingModuleWarnings.warn` + the not-ready
+  default, never a throw. Test helpers (`override*`) throw instead.
+- Public types stay at their `ai.shipeasy` names even when a module owns them
+  (`Assignment`, `SeeChain`, `I18nFormat`, `StickyBucketStore`) — moving one is
+  a breaking change.
+- A module may use core and (flags / experiments) `rules`, never another
+  module. `ModuleIsolationTest` enforces it (bytecode scan + a class loader per
+  module); a new module or package needs a scenario there.
+
 ## HARD RULE: change the SDK → update the docs in the SAME change
 
 `docs/` is the published, user-facing source of truth (rendered at

@@ -1,5 +1,7 @@
 # Kill switches
 
+> Needs `FlagsModule` (`ai.shipeasy.flags`) when you pass a `modules` list to `configure` — see [Modules](modules.md).
+
 `getKillswitch(name)` returns a `Boolean`: `true` when the kill switch is
 **killed** (the feature should be turned OFF). Kill switches ride in the same
 flags blob as gates and configs.

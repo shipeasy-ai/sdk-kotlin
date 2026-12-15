@@ -36,7 +36,7 @@ doc page and snippet is also fetchable by URL — start from the manifest at
 ## Install
 
 ```kotlin
-implementation("ai.shipeasy:shipeasy-kotlin:0.26.0")
+implementation("ai.shipeasy:shipeasy-kotlin:0.27.0")
 ```
 
 Per-framework setup (Ktor / Spring) is on the
@@ -65,6 +65,7 @@ Constructing `Client(user)` before `configure()` throws.
 | [Overview](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/overview.md) | The `configure()` + `Client(user)` model. |
 | [Installation](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/installation.md) | Install (Gradle/Maven), Ktor / Spring, `configure()` wiring. |
 | [Configuration](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/configuration.md) | Keys, `attributes`, one-shot vs poll, every option. |
+| [Modules](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/modules.md) | Core + five modules: list only the ones you use in `configure`. |
 | [Feature flags](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/flags.md) | `getFlag`, `getFlagDetail`, defaults. |
 | [Dynamic configs](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/configs.md) | `getConfig`, typed reads, defaults. |
 | [Kill switches](https://github.com/shipeasy-ai/sdk-kotlin/blob/main/docs/pages/killswitches.md) | `getKillswitch`, named switches. |

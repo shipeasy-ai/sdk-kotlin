@@ -1,5 +1,7 @@
 # A/B experiments (`universe().assign()` + `track`)
 
+> Needs `ExperimentsModule` (`ai.shipeasy.experiments`) when you pass a `modules` list to `configure`, and `EventsModule` for `track()` — see [Modules](modules.md).
+
 Experiments are read by **universe**. A universe is a mutual-exclusion pool: a
 unit lands in **at most one** experiment in it. `assign()` picks that experiment
 (if any) and returns the assigned group plus its resolved parameters — it is

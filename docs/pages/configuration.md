@@ -16,7 +16,9 @@ configure(
 ```
 
 `configure()` builds the process-global SDK state (HTTP client + blob cache +
-optional poll) and registers the `attributes` transform. The **first call
+optional poll) and registers the `attributes` transform. Pass
+`modules = listOf(FlagsModule, …)` to start only the modules you use — without
+it every module starts (see [Modules](modules.md)). The **first call
 wins**; later calls are ignored and leave the transform untouched, so configure
 exactly once.
 
@@ -35,6 +37,7 @@ exactly once.
 | `privateAttributes` | `[]`                          | Attrs usable for targeting but stripped from outbound payloads. |
 | `stickyStore`       | `null`                        | Lock a unit to its first-assigned variant. |
 | `poll`              | `false`                       | `true` → fetch once and keep polling; `false` → one-shot fetch. |
+| `modules`           | every module                  | The modules to start (`FlagsModule`, `ExperimentsModule`, `EventsModule`, `ErrorsModule`, `I18nModule`). Only listed modules fetch, poll and answer. See [Modules](modules.md). |
 | `logLevel`          | `LogLevel.WARN`               | SDK log verbosity (`SILENT`, `ERROR`, `WARN`, `INFO`, `DEBUG`). |
 | `disableInternalErrorReporting` | `false`           | Opt out of self-reporting SDK-internal errors to Shipeasy. |
 | `clientKey`         | `null`                        | **Public** client key (`sdk_client_…`) — the default the SSR i18n / devtools tags carry. Never the server key. |

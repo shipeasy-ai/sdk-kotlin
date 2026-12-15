@@ -1,5 +1,7 @@
 # Dynamic configs
 
+> Needs `FlagsModule` (`ai.shipeasy.flags`) when you pass a `modules` list to `configure` — see [Modules](modules.md).
+
 `getConfig(name)` returns the typed value of a dynamic config — a JSON value
 (`String`, `Number`, `Boolean`, `Map`, `List`, or `null`) managed in the
 dashboard.

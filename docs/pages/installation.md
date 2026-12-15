@@ -8,13 +8,13 @@ Server SDK for the JVM (Android-compatible). Distributed on Maven Central as
 ### Gradle (Kotlin DSL) — `build.gradle.kts`
 
 ```kotlin
-implementation("ai.shipeasy:shipeasy-kotlin:0.26.0")
+implementation("ai.shipeasy:shipeasy-kotlin:0.27.0")
 ```
 
 ### Gradle (Groovy DSL) — `build.gradle`
 
 ```groovy
-implementation 'ai.shipeasy:shipeasy-kotlin:0.26.0'
+implementation 'ai.shipeasy:shipeasy-kotlin:0.27.0'
 ```
 
 ### Maven — `pom.xml`
@@ -23,7 +23,7 @@ implementation 'ai.shipeasy:shipeasy-kotlin:0.26.0'
 <dependency>
   <groupId>ai.shipeasy</groupId>
   <artifactId>shipeasy-kotlin</artifactId>
-  <version>0.26.0</version>
+  <version>0.27.0</version>
 </dependency>
 ```
 
@@ -43,6 +43,26 @@ import ai.shipeasy.configure
 import ai.shipeasy.Client
 import ai.shipeasy.see           // structured error reporting
 ```
+
+## Load only the modules you use
+
+The SDK is a core plus five modules (flags, experiments, events, errors, i18n),
+each in its own package. Pass the ones you use to `configure` and the rest are
+never loaded, fetched or polled:
+
+```kotlin
+import ai.shipeasy.configure
+import ai.shipeasy.errors.ErrorsModule
+import ai.shipeasy.flags.FlagsModule
+
+configure(
+    apiKey = System.getenv("SHIPEASY_SERVER_KEY"),
+    modules = listOf(FlagsModule, ErrorsModule),
+)
+```
+
+Without `modules`, `configure` starts every module, as below. See
+[Modules](modules.md).
 
 ---
 
@@ -110,6 +130,7 @@ call. For a long-running server that should also **poll** for updates, pass
 | `privateAttributes` | `List<String>`         | `[]`                          | Attrs usable for targeting but stripped from outbound `track()` / `see()` extras. |
 | `stickyStore`       | `StickyBucketStore?`   | `null`                        | Lock a unit to its first-assigned variant (see [Advanced](advanced.md)). |
 | `poll`              | `Boolean`              | `false`                       | `true` → fetch once **and** keep polling in the background; `false` → one-shot fetch only. |
+| `modules`           | `List<ShipeasyModule>` | every module                  | The modules to start (the overload that takes it). Only listed modules fetch, poll and answer. See [Modules](modules.md). |
 
 > **Use the SERVER key.** It authenticates flag, experiment and SSR evaluation
 > and must never reach the browser. The public *client* key is only used by the
@@ -265,7 +286,7 @@ on every cold start.
 Add the Android companion artifact (a thin adapter over the pure-JVM core):
 
 ```kotlin
-implementation("ai.shipeasy:shipeasy-kotlin-android:0.26.0")
+implementation("ai.shipeasy:shipeasy-kotlin-android:0.27.0")
 ```
 
 Configure once in `Application.onCreate()` — `configureAndroid` wires

@@ -1,5 +1,7 @@
 # Flags (feature gates)
 
+> Needs `FlagsModule` (`ai.shipeasy.flags`) when you pass a `modules` list to `configure` — see [Modules](modules.md).
+
 `getFlag(name)` returns a `Boolean` — whether the gate is **on** for the
 evaluated user.
 

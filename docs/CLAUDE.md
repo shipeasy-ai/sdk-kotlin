@@ -40,8 +40,8 @@ docs/
 - `pages` — map of page key → path. The **keys are a fixed vocabulary shared
   across all SDKs**: `overview, installation, configuration, flags, configs,
   killswitches, experiments, i18n, error-reporting, testing, openfeature,
-  advanced`. Don't rename keys. (Kotlin has no OpenFeature provider — its
-  `openfeature` page documents that.)
+  advanced`, plus `modules` (after `configuration`). Don't rename keys.
+  (Kotlin has no OpenFeature provider — its `openfeature` page documents that.)
 - `snippets` — nested `{ group: { leaf: path } }`. Groups: `release`, `metrics`
   (track), `i18n`, `ops` (see). Adding a snippet = add the file **and** its
   manifest entry.
