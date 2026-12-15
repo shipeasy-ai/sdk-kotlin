@@ -1,5 +1,7 @@
 package ai.shipeasy
 
+import ai.shipeasy.rules.Eval
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

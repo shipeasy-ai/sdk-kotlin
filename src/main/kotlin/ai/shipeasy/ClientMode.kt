@@ -5,17 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.longOrNull
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -93,9 +82,15 @@ typealias ClientTransport = (path: String, body: ByteArray) -> Pair<Int, ByteArr
  * app via [configureClient]; read it back with [shipeasyClient]. Reads are
  * blocking cache lookups (safe on any thread); [identify] is `suspend` (it does
  * the network round-trip on [Dispatchers.IO]).
+ *
+ * The client is modular like the server: flags and experiments read one shared
+ * `/sdk/evaluate` result (fetched only when at least one of them is
+ * configured), events sends `track()`. A read whose module is missing logs one
+ * warning and returns its default.
  */
 class ShipeasyClient internal constructor(
     private val clientKey: String,
+    modules: List<ShipeasyModule>,
     baseUrl: String? = null,
     private val env: String = "prod",
     private val store: AnonStore = InMemoryAnonStore(),
@@ -114,7 +109,6 @@ class ShipeasyClient internal constructor(
 ) {
     private val baseUrl: String = (baseUrl ?: "https://api.shipeasy.ai").trimEnd('/')
     private val http: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     // Master network gate — resolved once. Honour an explicit isNetworkEnabled,
@@ -130,7 +124,7 @@ class ShipeasyClient internal constructor(
     private val trackingEnabled: Boolean =
         networkEnabled && !disableTelemetry && (isTrackingEnabled ?: Env.isProductionEnv(env))
 
-    private val telemetry = Telemetry(
+    internal val telemetry = Telemetry(
         endpoint = telemetryUrl ?: "https://t.shipeasy.ai",
         sdkKey = clientKey,
         side = "client",
@@ -144,21 +138,17 @@ class ShipeasyClient internal constructor(
 
     @Volatile private var userId: String? = null
     @Volatile private var userAttributes: Map<String, Any?> = emptyMap()
-
-    @Volatile private var flags: Map<String, Boolean> = emptyMap()
-    @Volatile private var configs: Map<String, Any?> = emptyMap()
-    @Volatile private var experiments: Map<String, CachedExp> = emptyMap()
-    // Per-universe param defaults (name → default map) from the edge, so
-    // `universe(name).assign().get()` resolves to the universe default even when
-    // the unit is not enrolled anywhere in the universe.
-    @Volatile private var universeDefaults: Map<String, Map<String, Any?>> = emptyMap()
-    @Volatile private var killswitches: Map<String, Any?> = emptyMap()
     @Volatile private var sticky: Map<String, Any?> = emptyMap()
-    @Volatile private var ready = false
 
-    // Bounded per-session exposure dedup (`uid:exp`) so repeated assign() calls
-    // don't double-log an exposure. Mirrors the browser EventBuffer dedup.
-    private val exposureSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** True once an `/sdk/evaluate` response has been applied. */
+    @Volatile internal var ready = false
+        private set
+
+    /** The signed-in user id bound by [identify], or null. */
+    internal val boundUserId: String? get() = userId
+
+    private val missing = MissingModuleWarnings("configureClient")
+    private val features: Map<String, Any>
 
     init {
         // Resolve the stable device anon id: adopt the persisted one if valid,
@@ -175,11 +165,28 @@ class ShipeasyClient internal constructor(
         // Restore persisted sticky state so a cold start keeps enrolled units pinned.
         runCatching {
             store.get(STICKY_KEY)?.let { raw ->
-                @Suppress("UNCHECKED_CAST")
-                sticky = fromJsonElement(json.parseToJsonElement(raw)) as? Map<String, Any?> ?: emptyMap()
+                sticky = Wire.decodeObject(raw) ?: emptyMap()
             }
         }
+        val installed = LinkedHashMap<String, Any>()
+        for (m in modules) {
+            if (installed.containsKey(m.name)) continue
+            val part = m.installClient(this)
+            if (part == null) {
+                Log.info("${m.name} has no ShipeasyClient part; ignored by configureClient")
+                continue
+            }
+            installed[m.name] = part
+        }
+        features = installed
     }
+
+    private val flags: ClientFlagsFeature? get() = features[ModuleNames.FLAGS] as ClientFlagsFeature?
+    private val experiments: ClientExperimentsFeature? get() = features[ModuleNames.EXPERIMENTS] as ClientExperimentsFeature?
+    private val events: ClientEventsFeature? get() = features[ModuleNames.EVENTS] as ClientEventsFeature?
+
+    /** Names of the modules this client started, in configure order. */
+    val moduleNames: Set<String> get() = features.keys
 
     // ---- Identity ----
 
@@ -208,21 +215,22 @@ class ShipeasyClient internal constructor(
     /** Re-evaluate for the currently-bound user without changing identity. */
     suspend fun refreshAssignments() = refresh()
 
-    // ---- Reads (served from the cached evaluate response) ----
+    // ---- Reads (served from the cached evaluate response by the modules) ----
 
-    /** The bound gate value, or [default] when not yet evaluated or absent. Never throws. */
+    /** The bound gate value, or [default] when not yet evaluated, absent, or no flags module. Never throws. */
     @JvmOverloads
-    fun getFlag(name: String, default: Boolean = false): Boolean = runCatching {
-        telemetry.emit("gate", name)
-        if (!ready) default else flags[name] ?: default
-    }.getOrElse { Log.error("ShipeasyClient.getFlag('$name') threw: ${it.message}"); default }
+    fun getFlag(name: String, default: Boolean = false): Boolean =
+        flags?.getFlag(name, default) ?: run { missing.warn(ModuleNames.FLAGS, "getFlag()"); default }
 
-    /** The bound dynamic config value, or [default] when absent. Never throws. */
+    /** The bound dynamic config value, or [default] when absent or no flags module. Never throws. */
     @JvmOverloads
-    fun getConfig(name: String, default: Any? = null): Any? = runCatching {
-        telemetry.emit("config", name)
-        if (!ready || !configs.containsKey(name)) default else configs[name]
-    }.getOrElse { Log.error("ShipeasyClient.getConfig('$name') threw: ${it.message}"); default }
+    fun getConfig(name: String, default: Any? = null): Any? {
+        val f = flags ?: run {
+            missing.warn(ModuleNames.FLAGS, "getConfig()")
+            return default
+        }
+        return f.getConfig(name, default)
+    }
 
     /**
      * Assign the device user within a universe: `universe("checkout").assign()`. A
@@ -237,73 +245,25 @@ class ShipeasyClient internal constructor(
     /** Reusable per-universe handle reading the cached `/sdk/evaluate` response. */
     inner class ClientUniverseHandle internal constructor(private val universeName: String) {
         @JvmOverloads
-        fun assign(logExposure: Boolean = true): Assignment = runCatching {
-            telemetry.emit("experiment", universeName)
-            val defaults = universeDefaults[universeName] ?: emptyMap()
-            if (!ready) return@runCatching Assignment(null, null, defaults)
-            for ((expName, entry) in experiments) {
-                if (entry.universe != universeName || !entry.inExperiment) continue
-                if (logExposure) emitExposure(expName, entry.group)
-                // Params are already merged (universe defaults ⊕ variant) by the edge.
-                return@runCatching Assignment(expName, entry.group, entry.params ?: defaults)
+        fun assign(logExposure: Boolean = true): Assignment =
+            experiments?.assign(universeName, logExposure) ?: run {
+                missing.warn(ModuleNames.EXPERIMENTS, "universe(name).assign()")
+                Assignment(null, null, emptyMap())
             }
-            Assignment(null, null, defaults)
-        }.getOrElse {
-            Log.error("ShipeasyClient.universe('$universeName').assign() threw: ${it.message}")
-            Assignment(null, null, emptyMap())
-        }
     }
 
     /** Whether killswitch [name] (optionally a named per-key override) is engaged. Never throws. */
     @JvmOverloads
-    fun getKillswitch(name: String, switchKey: String? = null): Boolean = runCatching {
-        if (!ready) return@runCatching false
-        val entry = killswitches[name] ?: return@runCatching false
-        if (switchKey != null && entry is Map<*, *>) {
-            entry[switchKey]?.let { return@runCatching truthy(it) }
-        }
-        if (entry is Map<*, *>) truthy(entry["value"] ?: entry["enabled"]) else truthy(entry)
-    }.getOrElse { Log.error("ShipeasyClient.getKillswitch('$name') threw: ${it.message}"); false }
+    fun getKillswitch(name: String, switchKey: String? = null): Boolean =
+        flags?.getKillswitch(name, switchKey) ?: run { missing.warn(ModuleNames.FLAGS, "getKillswitch()"); false }
 
     // ---- Events ----
 
-    /** Record a conversion event for the bound user. Private attrs stripped. Fire-and-forget. */
+    /** Record a conversion event for the bound user. Private attrs stripped. Fire-and-forget. Needs the events module. */
     @JvmOverloads
     fun track(event: String, props: Map<String, Any?> = emptyMap()) {
-        runCatching {
-            val ev = buildMap<String, Any?> {
-                put("type", "metric")
-                put("event_name", event)
-                userId?.let { put("user_id", it) }
-                put("anonymous_id", anonymousId)
-                put("ts", now())
-                val safe = stripPrivate(props)
-                if (safe.isNotEmpty()) put("properties", safe)
-            }
-            send(ev)
-        }.onFailure { Log.error("ShipeasyClient.track('$event') failed: ${it.message}") }
-    }
-
-    /**
-     * Emit a single deduped exposure for an enrolled `(experiment, group)`.
-     * Auto-called by `universe(name).assign()` when the unit is enrolled (unless
-     * `assign(logExposure = false)`). Fire-and-forget; deduped per session so a
-     * repeated assign never double-counts.
-     */
-    private fun emitExposure(experiment: String, group: String) {
-        runCatching {
-            val dedupKey = "${userId ?: anonymousId}:$experiment"
-            if (!exposureSeen.add(dedupKey)) return
-            val ev = buildMap<String, Any?> {
-                put("type", "exposure")
-                put("experiment", experiment)
-                put("group", group)
-                userId?.let { put("user_id", it) }
-                put("anonymous_id", anonymousId)
-                put("ts", now())
-            }
-            send(ev)
-        }.onFailure { Log.error("ShipeasyClient.emitExposure('$experiment') failed: ${it.message}") }
+        val e = events ?: return missing.warn(ModuleNames.EVENTS, "track()")
+        e.track(event, props)
     }
 
     // ---- Internals ----
@@ -314,70 +274,52 @@ class ShipeasyClient internal constructor(
         userId?.let { put("user_id", it) }
     }
 
-    private fun stripPrivate(props: Map<String, Any?>): Map<String, Any?> =
+    internal fun stripPrivate(props: Map<String, Any?>): Map<String, Any?> =
         if (privateAttributes.isEmpty()) props else props.filterKeys { it !in privateAttributes }
 
-    /** POST `/sdk/evaluate` for the bound user and apply the assignments. Never throws into caller code. */
+    /**
+     * POST `/sdk/evaluate` for the bound user and hand the response to the flags /
+     * experiments modules. Skipped when neither is configured. Never throws into
+     * caller code.
+     */
     private suspend fun refresh() {
         if (offline) return // fully offline: reads stay on cache / defaults
+        val consumers = features.values.filterIsInstance<EvaluateConsumer>()
+        if (consumers.isEmpty()) return // no module reads /sdk/evaluate
         runCatching {
             val body = buildMap<String, Any?> {
                 put("user", evaluateUser())
                 if (privateAttributes.isNotEmpty()) put("private_attributes", privateAttributes)
                 if (sticky.isNotEmpty()) put("sticky", sticky)
             }
-            val bytes = json.encodeToString(JsonElement.serializer(), toJsonElement(body)).toByteArray()
+            val bytes = Wire.encodeBytes(body)
             val path = "/sdk/evaluate?env=" + URLEncoder.encode(env, StandardCharsets.UTF_8)
             val (status, respBytes) = withContext(Dispatchers.IO) { doPost(path, bytes) }
             if (status != 200) {
                 Log.warn("shipeasy: /sdk/evaluate returned HTTP $status")
                 return
             }
-            @Suppress("UNCHECKED_CAST")
-            val root = fromJsonElement(json.parseToJsonElement(String(respBytes, StandardCharsets.UTF_8))) as? Map<String, Any?>
-                ?: return
-            apply(root)
+            val root = Wire.decodeObject(String(respBytes, StandardCharsets.UTF_8)) ?: return
+            for (c in consumers) c.apply(root)
+            applySticky(root)
             ready = true
         }.onFailure { Log.warn("shipeasy: /sdk/evaluate failed: ${it.message}") }
     }
 
+    // Persist the edge's sticky state so a cold start keeps enrolled units pinned;
+    // it rides back on the next /sdk/evaluate request.
     @Suppress("UNCHECKED_CAST")
-    private fun apply(root: Map<String, Any?>) {
-        (root["flags"] as? Map<String, Any?>)?.let { f -> flags = f.mapValues { truthy(it.value) } }
-        (root["configs"] as? Map<String, Any?>)?.let { configs = it }
-        (root["killswitches"] as? Map<String, Any?>)?.let { killswitches = it }
-        (root["experiments"] as? Map<String, Any?>)?.let { e ->
-            experiments = e.mapNotNull { (name, raw) ->
-                val m = raw as? Map<String, Any?> ?: return@mapNotNull null
-                @Suppress("UNCHECKED_CAST")
-                name to CachedExp(
-                    inExperiment = truthy(m["inExperiment"]),
-                    group = m["group"]?.toString() ?: "control",
-                    params = m["params"] as? Map<String, Any?>,
-                    universe = m["universe"] as? String,
-                )
-            }.toMap()
-        }
-        (root["universes"] as? Map<String, Any?>)?.let { u ->
-            universeDefaults = u.mapNotNull { (name, raw) ->
-                val m = raw as? Map<String, Any?> ?: return@mapNotNull null
-                @Suppress("UNCHECKED_CAST")
-                val defaults = (m["defaults"] as? Map<String, Any?>) ?: emptyMap<String, Any?>()
-                name to defaults
-            }.toMap()
-        }
+    private fun applySticky(root: Map<String, Any?>) {
         (root["sticky"] as? Map<String, Any?>)?.let { s ->
             sticky = s
-            runCatching {
-                store.set(STICKY_KEY, json.encodeToString(JsonElement.serializer(), toJsonElement(s)))
-            }
+            runCatching { store.set(STICKY_KEY, Wire.encode(s)) }
         }
     }
 
     /** Fire-and-forget one event to `/collect` with the client key. No-op offline. */
-    private fun send(event: Map<String, Any?>) {
+    internal fun send(event: Map<String, Any?>) {
         if (offline) return
-        val body = json.encodeToString(JsonElement.serializer(), toJsonElement(mapOf("events" to listOf(event)))).toByteArray()
+        val body = Wire.collectBody(event)
         scope.launch { runCatching { doPost("/collect", body) } }
     }
 
@@ -394,58 +336,20 @@ class ShipeasyClient internal constructor(
         return res.statusCode() to res.body()
     }
 
-    // ---- JSON interop (mirrors Engine's private helpers; kept local to avoid coupling) ----
-
-    private fun toJsonElement(v: Any?): JsonElement = when (v) {
-        null -> JsonNull
-        is JsonElement -> v
-        is Boolean -> JsonPrimitive(v)
-        is Number -> JsonPrimitive(v)
-        is String -> JsonPrimitive(v)
-        is Map<*, *> -> JsonObject(v.entries.associate { (k, vv) -> k.toString() to toJsonElement(vv) })
-        is List<*> -> JsonArray(v.map { toJsonElement(it) })
-        else -> JsonPrimitive(v.toString())
-    }
-
-    private fun fromJsonElement(e: JsonElement): Any? = when (e) {
-        is JsonNull -> null
-        is JsonPrimitive -> when {
-            e.isString -> e.contentOrNull
-            e.booleanOrNull != null -> e.boolean
-            e.longOrNull != null -> e.longOrNull
-            e.doubleOrNull != null -> e.doubleOrNull
-            else -> e.contentOrNull
-        }
-        is JsonObject -> e.mapValues { fromJsonElement(it.value) }
-        is JsonArray -> e.map { fromJsonElement(it) }
-    }
-
-    private fun truthy(v: Any?): Boolean = when (v) {
-        is Boolean -> v
-        is Number -> v.toInt() == 1
-        is String -> v.equals("true", ignoreCase = true) || v == "1"
-        else -> false
-    }
-
     private fun now(): Long = System.currentTimeMillis()
 
-    /**
-     * One cached experiment entry from `/sdk/evaluate`: enrolment, variant,
-     * edge-merged params (universe defaults ⊕ variant), and the [universe] the
-     * experiment belongs to (so `universe(name).assign()` finds its ≤1 member).
-     */
-    private data class CachedExp(
-        val inExperiment: Boolean,
-        val group: String,
-        val params: Map<String, Any?>?,
-        val universe: String?,
-    )
-
-    private companion object {
+    internal companion object {
         const val ANON_KEY = "__se_anon_id"
         const val STICKY_KEY = "__se_sticky"
         private val ANON_RE = Regex("^[A-Za-z0-9_-]{1,64}$")
         fun isValidAnon(v: String?): Boolean = v != null && ANON_RE.matches(v)
+
+        fun truthy(v: Any?): Boolean = when (v) {
+            is Boolean -> v
+            is Number -> v.toInt() == 1
+            is String -> v.equals("true", ignoreCase = true) || v == "1"
+            else -> false
+        }
     }
 }
 
@@ -455,8 +359,10 @@ private val clientRef = AtomicReference<ShipeasyClient?>(null)
 private val clientConfigureScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
 /**
- * Configure the process-global native [ShipeasyClient] and kick off an initial
- * anonymous evaluation so flags resolve before an explicit [ShipeasyClient.identify].
+ * Configure the process-global native [ShipeasyClient] (every module started)
+ * and kick off an initial anonymous evaluation so flags resolve before an
+ * explicit [ShipeasyClient.identify]. To load only the modules you use, pass a
+ * `modules` list (the overload below).
  *
  * First-config-wins. Call once at app launch with your **public client key**
  * (never a server key — a server key must never ship in an app binary). Supply an
@@ -477,10 +383,53 @@ fun configureClient(
     // Usage-telemetry switch. null ⇒ environment-derived (same inference).
     isTrackingEnabled: Boolean? = null,
     privateAttributes: List<String> = emptyList(),
+): ShipeasyClient = configureClientWith(
+    AllModules.list(), clientKey, store, baseUrl, env, disableTelemetry, telemetryUrl,
+    isNetworkEnabled, isTrackingEnabled, privateAttributes,
+)
+
+/**
+ * [configureClient] starting only [modules] (`FlagsModule`, `ExperimentsModule`,
+ * `EventsModule`; errors and i18n have no client part). Flags and experiments
+ * share one `/sdk/evaluate` call; with neither listed the client never makes it.
+ *
+ * ```kotlin
+ * configureClient(clientKey = "pk_live_…", modules = listOf(FlagsModule), store = myAnonStore)
+ * ```
+ */
+@JvmOverloads
+fun configureClient(
+    clientKey: String,
+    modules: List<ShipeasyModule>,
+    store: AnonStore = InMemoryAnonStore(),
+    baseUrl: String? = null,
+    env: String = "prod",
+    disableTelemetry: Boolean = false,
+    telemetryUrl: String? = null,
+    isNetworkEnabled: Boolean? = null,
+    isTrackingEnabled: Boolean? = null,
+    privateAttributes: List<String> = emptyList(),
+): ShipeasyClient = configureClientWith(
+    modules, clientKey, store, baseUrl, env, disableTelemetry, telemetryUrl,
+    isNetworkEnabled, isTrackingEnabled, privateAttributes,
+)
+
+private fun configureClientWith(
+    modules: List<ShipeasyModule>,
+    clientKey: String,
+    store: AnonStore,
+    baseUrl: String?,
+    env: String,
+    disableTelemetry: Boolean,
+    telemetryUrl: String?,
+    isNetworkEnabled: Boolean?,
+    isTrackingEnabled: Boolean?,
+    privateAttributes: List<String>,
 ): ShipeasyClient {
     clientRef.get()?.let { return it }
     val client = ShipeasyClient(
         clientKey = clientKey,
+        modules = modules,
         baseUrl = baseUrl,
         env = env,
         store = store,
@@ -508,6 +457,7 @@ internal fun resetClientForTests() { clientRef.set(null) }
  * network) and install it as the global. Not part of the public surface.
  */
 internal fun installClientForTests(
+    modules: List<ShipeasyModule>,
     clientKey: String = "pk_test",
     store: AnonStore = InMemoryAnonStore(),
     env: String = "prod",
@@ -516,6 +466,7 @@ internal fun installClientForTests(
 ): ShipeasyClient {
     val client = ShipeasyClient(
         clientKey = clientKey,
+        modules = modules,
         env = env,
         store = store,
         disableTelemetry = true,

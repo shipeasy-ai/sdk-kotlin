@@ -1,4 +1,4 @@
-package ai.shipeasy
+package ai.shipeasy.i18n
 
 import java.math.BigDecimal
 import java.math.BigInteger

@@ -56,14 +56,22 @@ class AnonIdFilter : Filter {
         AnonId.setCurrent(id)
         SeeContext.setCorrelationId(req.getHeader(SeeContext.CORRELATION_HEADER))
         // Signed DevTools overrides: verify the `se_ov` cookie once for this request.
-        val prevOverrides = RequestOverrides.enter(RequestOverrides.verified(cookieHeader(req), req.getHeader(OverrideCookie.HEADER)))
+        // Override cookies only matter to flags / experiments; with neither
+        // configured they are not read (and the rules code is never loaded).
+        val rules = currentEngine()?.rules
+        val prevOverrides = rules?.enterRequest(cookieHeader(req), req.getHeader(OVERRIDES_HEADER))
         try {
             chain.doFilter(request, response)
         } finally {
-            RequestOverrides.restore(prevOverrides)
+            rules?.exitRequest(prevOverrides)
             AnonId.clear()
             SeeContext.clear()
         }
+    }
+
+    private companion object {
+        // Same value as the rules package's OverrideCookie.HEADER (core must not load it).
+        const val OVERRIDES_HEADER = "X-Shipeasy-Overrides"
     }
 
     private fun cookieHeader(req: HttpServletRequest): String? {

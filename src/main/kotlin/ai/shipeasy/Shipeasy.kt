@@ -43,14 +43,15 @@ private val configureScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
 /**
  * Configure the SDK once at app boot, then evaluate per user with `Client(user)`.
- * Builds the process-wide [Engine] (polling + blob cache + HTTP) and registers
- * the [attributes] transform. The first call wins; later calls return the
- * existing engine and leave the transform untouched.
+ * Builds the process-wide [Engine] (polling + blob cache + HTTP) with EVERY
+ * module started, and registers the [attributes] transform. The first call
+ * wins; later calls return the existing engine and leave the transform
+ * untouched. To load only the modules you use, pass a `modules` list (the
+ * overload below).
  *
  * The engine's one-shot fetch ([Engine.initOnce]) is kicked off fire-and-forget,
  * so `Client(user).getFlag(...)` resolves against real rules without an explicit
- * `init()`. Long-running servers can instead call `configure(...).init()` to also
- * start the background poll.
+ * `init()`. Pass `poll = true` to also keep the rules fresh in the background.
  *
  * ```kotlin
  * import ai.shipeasy.configure
@@ -103,11 +104,85 @@ fun configure(
     // How long server-side i18n ([t], [i18nInlineData], [i18nHeadTags]) reuses a
     // fetched strings blob before re-fetching it. 0 disables the cache.
     i18nCacheTtlSeconds: Long = 60,
+): Engine = configureWith(
+    AllModules.list(), apiKey, attributes, baseUrl, env, disableTelemetry, telemetryUrl, isNetworkEnabled,
+    isTrackingEnabled, privateAttributes, stickyStore, poll, logLevel, disableInternalErrorReporting,
+    clientKey, profile, projectId, cdnBaseUrl, devOverrides, i18nCacheTtlSeconds,
+)
+
+/**
+ * Configure the SDK with only the [modules] you use — the modular form of
+ * [configure]. Only listed modules fetch, poll and answer; a read whose module
+ * is missing logs one warning and returns its not-ready default, and the JVM
+ * never loads an unlisted module's code. Every other argument is the same as
+ * [configure]. `modules = emptyList()` starts the core alone.
+ *
+ * ```kotlin
+ * import ai.shipeasy.configure
+ * import ai.shipeasy.errors.ErrorsModule
+ * import ai.shipeasy.flags.FlagsModule
+ *
+ * configure(
+ *     apiKey = System.getenv("SHIPEASY_SERVER_KEY"),
+ *     modules = listOf(FlagsModule, ErrorsModule),
+ * )
+ * ```
+ */
+@JvmOverloads
+fun configure(
+    apiKey: String,
+    modules: List<ShipeasyModule>,
+    attributes: AttributesFn? = null,
+    baseUrl: String? = null,
+    env: String = "prod",
+    disableTelemetry: Boolean = false,
+    telemetryUrl: String? = null,
+    isNetworkEnabled: Boolean? = null,
+    isTrackingEnabled: Boolean? = null,
+    privateAttributes: List<String> = emptyList(),
+    stickyStore: StickyBucketStore? = null,
+    poll: Boolean = false,
+    logLevel: LogLevel = LogLevel.WARN,
+    disableInternalErrorReporting: Boolean = false,
+    clientKey: String? = null,
+    profile: String? = null,
+    projectId: String? = null,
+    cdnBaseUrl: String? = null,
+    devOverrides: Boolean = false,
+    i18nCacheTtlSeconds: Long = 60,
+): Engine = configureWith(
+    modules, apiKey, attributes, baseUrl, env, disableTelemetry, telemetryUrl, isNetworkEnabled,
+    isTrackingEnabled, privateAttributes, stickyStore, poll, logLevel, disableInternalErrorReporting,
+    clientKey, profile, projectId, cdnBaseUrl, devOverrides, i18nCacheTtlSeconds,
+)
+
+private fun configureWith(
+    modules: List<ShipeasyModule>,
+    apiKey: String,
+    attributes: AttributesFn?,
+    baseUrl: String?,
+    env: String,
+    disableTelemetry: Boolean,
+    telemetryUrl: String?,
+    isNetworkEnabled: Boolean?,
+    isTrackingEnabled: Boolean?,
+    privateAttributes: List<String>,
+    stickyStore: StickyBucketStore?,
+    poll: Boolean,
+    logLevel: LogLevel,
+    disableInternalErrorReporting: Boolean,
+    clientKey: String?,
+    profile: String?,
+    projectId: String?,
+    cdnBaseUrl: String?,
+    devOverrides: Boolean,
+    i18nCacheTtlSeconds: Long,
 ): Engine {
     synchronized(configureLock) {
         globalEngine?.let { return it }
         attributesTransform = attributes ?: identityAttributes
         val engine = Engine(
+            modules = modules,
             apiKey = apiKey,
             baseUrl = baseUrl,
             env = env,
@@ -129,7 +204,8 @@ fun configure(
         globalEngine = engine
         // Fetch lifecycle owned by configure (the docs never tell a user to call
         // init() themselves): poll → initial fetch + background refresh; default →
-        // one-shot fire-and-forget fetch (no-op in localMode).
+        // one-shot fire-and-forget fetch (no-op in localMode, and a no-op when no
+        // configured module fetches anything).
         configureScope.launch {
             runCatching { if (poll) engine.init() else engine.initOnce() }
         }
@@ -313,10 +389,10 @@ private fun applyOverrides(
 
 /**
  * Configure Shipeasy in **test mode** — a drop-in sibling of [configure] with no
- * network, ever (no api key needed). Seed [flags] (`name to bool`), [configs]
- * (`name to value`), [experiments] (`name to (group to params)`), then read them
- * through the ordinary `Client(user)`. REPLACES any prior config so tests can
- * reconfigure freely.
+ * network, ever (no api key needed), every module started. Seed [flags]
+ * (`name to bool`), [configs] (`name to value`), [experiments]
+ * (`name to (group to params)`), then read them through the ordinary
+ * `Client(user)`. REPLACES any prior config so tests can reconfigure freely.
  */
 @JvmOverloads
 fun configureForTesting(
@@ -331,8 +407,45 @@ fun configureForTesting(
     cdnBaseUrl: String? = null,
     // Opt in to the unsigned `se_ov_dev` cookie (always non-production here).
     devOverrides: Boolean = false,
+): Engine = configureForTestingWith(
+    AllModules.list(), attributes, flags, configs, experiments, clientKey, profile, projectId, cdnBaseUrl, devOverrides,
+)
+
+/**
+ * [configureForTesting] starting only [modules] — list the modules the code
+ * under test reads. Seeding [flags] / [configs] needs `FlagsModule` and
+ * [experiments] needs `ExperimentsModule` (it throws otherwise: an override that
+ * silently does nothing hides a broken test).
+ */
+@JvmOverloads
+fun configureForTesting(
+    modules: List<ShipeasyModule>,
+    attributes: AttributesFn? = null,
+    flags: Map<String, Boolean> = emptyMap(),
+    configs: Map<String, Any?> = emptyMap(),
+    experiments: Map<String, Pair<String, Any?>> = emptyMap(),
+    clientKey: String? = null,
+    profile: String? = null,
+    projectId: String? = null,
+    cdnBaseUrl: String? = null,
+    devOverrides: Boolean = false,
+): Engine = configureForTestingWith(
+    modules, attributes, flags, configs, experiments, clientKey, profile, projectId, cdnBaseUrl, devOverrides,
+)
+
+private fun configureForTestingWith(
+    modules: List<ShipeasyModule>,
+    attributes: AttributesFn?,
+    flags: Map<String, Boolean>,
+    configs: Map<String, Any?>,
+    experiments: Map<String, Pair<String, Any?>>,
+    clientKey: String?,
+    profile: String?,
+    projectId: String?,
+    cdnBaseUrl: String?,
+    devOverrides: Boolean,
 ): Engine {
-    val engine = Engine.forTesting(clientKey, profile, projectId, cdnBaseUrl)
+    val engine = Engine.forTesting(modules, clientKey, profile, projectId, cdnBaseUrl)
     engine.devOverrides = devOverrides
     applyOverrides(engine, flags, configs, experiments)
     installReplace(engine, attributes)
@@ -342,8 +455,8 @@ fun configureForTesting(
 /**
  * Configure Shipeasy **offline** — evaluate the REAL rules from an in-memory
  * [snapshot] (`mapOf("flags" to ..., "experiments" to ...)`) or a JSON [path],
- * with no network. Optional [flags]/[configs]/[experiments] overrides layer on
- * top. REPLACES any prior config.
+ * with no network, every module started. Optional [flags]/[configs]/
+ * [experiments] overrides layer on top. REPLACES any prior config.
  */
 @JvmOverloads
 fun configureForOffline(
@@ -355,11 +468,40 @@ fun configureForOffline(
     experiments: Map<String, Pair<String, Any?>> = emptyMap(),
     // Opt in to the unsigned `se_ov_dev` cookie (offline is non-production).
     devOverrides: Boolean = false,
+): Engine = configureForOfflineWith(
+    AllModules.list(), snapshot, path, attributes, flags, configs, experiments, devOverrides,
+)
+
+/** [configureForOffline] starting only [modules]. */
+@JvmOverloads
+fun configureForOffline(
+    modules: List<ShipeasyModule>,
+    snapshot: Map<String, Any?>? = null,
+    path: String? = null,
+    attributes: AttributesFn? = null,
+    flags: Map<String, Boolean> = emptyMap(),
+    configs: Map<String, Any?> = emptyMap(),
+    experiments: Map<String, Pair<String, Any?>> = emptyMap(),
+    devOverrides: Boolean = false,
+): Engine = configureForOfflineWith(
+    modules, snapshot, path, attributes, flags, configs, experiments, devOverrides,
+)
+
+@Suppress("UNCHECKED_CAST")
+private fun configureForOfflineWith(
+    modules: List<ShipeasyModule>,
+    snapshot: Map<String, Any?>?,
+    path: String?,
+    attributes: AttributesFn?,
+    flags: Map<String, Boolean>,
+    configs: Map<String, Any?>,
+    experiments: Map<String, Pair<String, Any?>>,
+    devOverrides: Boolean,
 ): Engine {
-    @Suppress("UNCHECKED_CAST")
     val engine = when {
-        path != null -> Engine.fromFile(path)
+        path != null -> Engine.fromFile(modules, path)
         snapshot != null -> Engine.fromSnapshot(
+            modules,
             (snapshot["flags"] as? Map<String, Any?>) ?: emptyMap(),
             (snapshot["experiments"] as? Map<String, Any?>) ?: emptyMap(),
         )
@@ -380,14 +522,17 @@ private fun requireEngine(fn: String): Engine =
  * Force `getFlag(name)` to [value] on the spot, for the current configuration — a
  * quick in-test override layered on top of whatever [configureForTesting] /
  * [configureForOffline] (or [configure]) set up. Wins over the blob until
- * [clearOverrides].
+ * [clearOverrides]. Throws when the flags module is not configured.
  */
 fun overrideFlag(name: String, value: Boolean) = requireEngine("overrideFlag").overrideFlag(name, value)
 
-/** Force `getConfig(name)` to [value] on the spot (see [overrideFlag]). */
+/** Force `getConfig(name)` to [value] on the spot (see [overrideFlag]). Needs the flags module. */
 fun overrideConfig(name: String, value: Any?) = requireEngine("overrideConfig").overrideConfig(name, value)
 
-/** Force `getExperiment(name)` to enrol in [group]/[params] on the spot (see [overrideFlag]). */
+/**
+ * Force experiment [name] to enrol in [group]/[params] on the spot (see
+ * [overrideFlag]). Throws when the experiments module is not configured.
+ */
 fun overrideExperiment(name: String, group: String, params: Any?) =
     requireEngine("overrideExperiment").overrideExperiment(name, group, params)
 

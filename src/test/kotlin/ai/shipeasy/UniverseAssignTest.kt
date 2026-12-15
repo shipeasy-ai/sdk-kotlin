@@ -195,7 +195,7 @@ class UniverseAssignTest {
                 200 to ByteArray(0)
             }
         }
-        val c = ShipeasyClient(clientKey = "pk", store = InMemoryAnonStore(), disableTelemetry = true, transport = stub)
+        val c = ShipeasyClient(modules = AllModules.list(), clientKey = "pk", store = InMemoryAnonStore(), disableTelemetry = true, transport = stub)
         c.identify(mapOf("user_id" to "u1"))
 
         val a = c.universe("u").assign()

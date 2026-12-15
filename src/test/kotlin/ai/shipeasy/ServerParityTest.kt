@@ -41,15 +41,9 @@ class ServerParityTest {
 
     // ---- Feature A: private attributes ----
 
-    // Listed keys are dropped; everything else is preserved. Reflection is used
-    // because stripPrivate is a private boundary helper (track()'s only egress is
-    // the network).
-    @Suppress("UNCHECKED_CAST")
-    private fun strip(client: Engine, props: Map<String, Any?>?): Map<String, Any?>? {
-        val m = Engine::class.java.getDeclaredMethod("stripPrivate", Map::class.java)
-        m.isAccessible = true
-        return m.invoke(client, props) as Map<String, Any?>?
-    }
+    // Listed keys are dropped; everything else is preserved. stripPrivate is the
+    // internal core helper track() and see() share (their only egress is the network).
+    private fun strip(client: Engine, props: Map<String, Any?>?): Map<String, Any?>? = client.stripPrivate(props)
 
     @Test
     fun privateAttributesStrippedFromTrackProps() {

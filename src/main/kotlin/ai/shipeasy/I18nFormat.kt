@@ -1,5 +1,6 @@
 package ai.shipeasy
 
+import ai.shipeasy.i18n.I18nPlurals
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.Instant

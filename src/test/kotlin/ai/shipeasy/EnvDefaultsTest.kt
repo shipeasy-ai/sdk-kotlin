@@ -132,7 +132,7 @@ class EnvDefaultsTest {
     fun nativeClientOfflineInDev_noEvaluateOrTrack() {
         val calls = mutableListOf<String>()
         val transport: ClientTransport = { path, _ -> calls.add(path); 200 to "{}".toByteArray() }
-        val client = ShipeasyClient(clientKey = "pk", env = "dev", transport = transport)
+        val client = ShipeasyClient(modules = AllModules.list(), clientKey = "pk", env = "dev", transport = transport)
         kotlinx.coroutines.runBlocking { client.identify(mapOf("user_id" to "u1")) }
         client.track("purchase")
         assertTrue(calls.isEmpty(), "offline dev client must make no network call")
@@ -144,8 +144,7 @@ class EnvDefaultsTest {
     fun nativeClientNetworkOnInDevWhenForced() {
         val calls = mutableListOf<String>()
         val transport: ClientTransport = { path, _ -> calls.add(path); 200 to "{\"flags\":{}}".toByteArray() }
-        val client = ShipeasyClient(
-            clientKey = "pk", env = "dev", isNetworkEnabled = true, transport = transport,
+        val client = ShipeasyClient(modules = AllModules.list(), clientKey = "pk", env = "dev", isNetworkEnabled = true, transport = transport,
         )
         kotlinx.coroutines.runBlocking { client.identify(mapOf("user_id" to "u1")) }
         assertTrue(calls.any { it.startsWith("/sdk/evaluate") }, "forced-on dev client must evaluate")

@@ -1,5 +1,7 @@
 package ai.shipeasy
 
+import ai.shipeasy.i18n.I18nMessage
+
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement

@@ -40,7 +40,7 @@ class ClientModeTest {
     }
 
     private fun client(store: AnonStore, stub: StubTransport, privateAttributes: List<String> = emptyList()) =
-        ShipeasyClient(clientKey = "pk", store = store, disableTelemetry = true, privateAttributes = privateAttributes, transport = stub.fn)
+        ShipeasyClient(modules = AllModules.list(), clientKey = "pk", store = store, disableTelemetry = true, privateAttributes = privateAttributes, transport = stub.fn)
 
     private fun anonIdFromEvaluate(stub: StubTransport): String? {
         val body = stub.requestsFor("/sdk/evaluate").firstOrNull()?.second ?: return null

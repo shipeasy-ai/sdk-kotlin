@@ -1,5 +1,10 @@
 package ai.shipeasy
 
+import ai.shipeasy.i18n.I18nMessage
+import ai.shipeasy.i18n.I18nPlurals
+import ai.shipeasy.i18n.i18nLabelsOf
+import ai.shipeasy.i18n.localeFromProfile
+
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.FormatStyle
@@ -36,7 +41,7 @@ class I18nTest {
         profile = profile,
         i18nCacheTtlSeconds = ttl,
     ).also {
-        it.i18nLabels.httpGet = serve
+        i18nLabelsOf(it)!!.httpGet = serve
         engines += it
     }
 
@@ -118,7 +123,7 @@ class I18nTest {
         val e = Engine(apiKey = "sk", isNetworkEnabled = true, disableTelemetry = true, disableInternalErrorReporting = true)
         engines += e
         var calls = 0
-        e.i18nLabels.httpGet = { _, _ -> calls++; blob("en", mapOf("k" to "v")) }
+        i18nLabelsOf(e)!!.httpGet = { _, _ -> calls++; blob("en", mapOf("k" to "v")) }
         assertEquals("k", e.t("k"))
         assertEquals(0, calls)
     }
@@ -239,7 +244,7 @@ class I18nTest {
             calls.merge(url.substringAfter("profile="), 1, Int::plus)
             blob(null, mapOf("k" to "v"))
         }
-        e.i18nLabels.clock = { now }
+        i18nLabelsOf(e)!!.clock = { now }
         repeat(5) { e.t("k") }
         e.t("k", profile = "ru:prod")
         assertEquals(mapOf("en%3Aprod" to 1, "ru%3Aprod" to 1), calls)
@@ -258,7 +263,7 @@ class I18nTest {
         val e = engine(ttl = 60) { _, _ ->
             if (fail) throw RuntimeException("cdn down") else blob("en", mapOf("k" to "v"))
         }
-        e.i18nLabels.clock = { now }
+        i18nLabelsOf(e)!!.clock = { now }
         assertEquals("v", e.t("k"))
         fail = true
         now = 61_000
@@ -312,12 +317,12 @@ class I18nTest {
 
     @Test
     fun localeFromProfileMatchesSdkTs() {
-        assertEquals("ru", Engine.localeFromProfile("ru:prod"))
-        assertEquals("pt-BR", Engine.localeFromProfile("pt-BR:staging"))
-        assertEquals("zh-Hant", Engine.localeFromProfile("zh-Hant:prod"))
-        assertEquals(null, Engine.localeFromProfile("marketing"))
-        assertEquals(null, Engine.localeFromProfile(""))
-        assertEquals(null, Engine.localeFromProfile(null))
+        assertEquals("ru", localeFromProfile("ru:prod"))
+        assertEquals("pt-BR", localeFromProfile("pt-BR:staging"))
+        assertEquals("zh-Hant", localeFromProfile("zh-Hant:prod"))
+        assertEquals(null, localeFromProfile("marketing"))
+        assertEquals(null, localeFromProfile(""))
+        assertEquals(null, localeFromProfile(null))
     }
 
     // ---- tags ----
