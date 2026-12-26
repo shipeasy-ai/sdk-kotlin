@@ -3,7 +3,7 @@ package ai.shipeasy
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
-import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -58,7 +58,8 @@ class ModuleIsolationTest {
 
     /** A child-only loader (parent = the JDK platform loader) that records every class it defines. */
     private class RecordingLoader(urls: Array<URL>) : URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
-        val defined: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
+        // Concurrent, not synchronizedSet: the SDK's background threads still load classes while the test iterates it.
+        val defined: MutableSet<String> = ConcurrentHashMap.newKeySet()
         override fun findClass(name: String): Class<*> {
             val c = super.findClass(name)
             defined.add(name)
